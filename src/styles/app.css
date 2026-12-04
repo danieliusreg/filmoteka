@@ -1704,12 +1704,17 @@ kbd {
 }
 .attribution {
   display: flex;
-  gap: var(--s-3);
+  flex-wrap: wrap;
+  gap: var(--s-4);
   align-items: center;
 }
+.attribution p {
+  flex: 1 1 240px;
+}
 .attribution__logo {
-  height: 14px;
+  height: 64px;
   width: auto;
+  flex: none;
 }
 
 /* ── Toasts ───────────────────────────────────────────────────────────── */

@@ -39,6 +39,10 @@ TMDB's servers. They are not stored in this repository or redistributed.
 
 > This product uses the TMDB API but is not endorsed or certified by TMDB.
 
+The TMDB logo in `src/assets/tmdb-logo.svg` is an approved attribution logo
+provided by TMDB. It is a trademark of TMDB, used only to attribute the data
+source as required by TMDB, and is not covered by any license of this project.
+
 TMDB data and images are subject to the
 [TMDB API Terms of Use](https://www.themoviedb.org/api-terms-of-use). TMDB's
 free API is intended for non-commercial use with attribution.

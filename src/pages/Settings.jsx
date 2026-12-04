@@ -5,11 +5,10 @@ import { PageHeader, Segmented, Button, ConfirmDialog, downloadText, today } fro
 import { collectionToCSV, rankingToCSV } from "../lib/csv/letterboxd.js";
 import { parseBackup } from "../lib/storage/backup.js";
 import { createTmdbClient, looksLikeKey } from "../lib/api/tmdb.js";
+import tmdbLogo from "../assets/tmdb-logo.svg";
 
 const APP_VERSION = "1.0.0";
-// The official TMDB logo is not bundled yet (see README → "TMDB attribution").
-// Drop an approved logo into src/assets/tmdb-logo.svg and it is shown here.
-const TMDB_LOGO = Object.values(import.meta.glob("../assets/tmdb-logo.svg", { eager: true, query: "?url", import: "default" }))[0];
+// Official TMDB attribution logo (approved version from themoviedb.org, unaltered).
 
 function Section({ title, children, id }) {
   return (
@@ -279,7 +278,7 @@ export default function SettingsPage() {
         <p className="muted small">{t("about.local")}</p>
         <p className="muted small">{t("about.ai")}</p>
         <div className="attribution">
-          {TMDB_LOGO ? <img src={TMDB_LOGO} alt="TMDB" className="attribution__logo" /> : null}
+          <img src={tmdbLogo} alt="The Movie Database (TMDB)" className="attribution__logo" width="89" height="64" data-testid="tmdb-logo" />
           <p className="small">
             {t("about.tmdbNotice")}{" "}
             <a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer">

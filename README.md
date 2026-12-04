@@ -1,8 +1,10 @@
 # Filmoteka
 
 A personal movie collection and ranking app. Add movies by hand or import your
-Letterboxd export, then rank them **two at a time** — Filmoteka turns your
-choices into a complete personal order using an interactive merge sort.
+Letterboxd export (including star ratings), then rank them **two at a time** —
+quickly within rating groups, just your Top 10, or the whole collection.
+Filmoteka turns your choices into a personal order and lets you fine-tune it by
+hand.
 
 It is not a streaming or watching platform: it is about your collection and
 your own ranking. No account, no server — everything stays in your browser.
@@ -13,9 +15,9 @@ your own ranking. No account, no server — everything stays in your browser.
 | --- | --- | --- |
 | ![Ranking](docs/screenshots/ranking-light.png) | ![Results](docs/screenshots/results-dark.png) | ![Library on mobile](docs/screenshots/library-mobile-lt.png) |
 
-_Screenshots use made-up movie titles; posters are the app's generated fallbacks._
-
 ![Choosing a ranking mode](docs/screenshots/ranking-modes-dark.png)
+
+_Screenshots use made-up movie titles; posters are the app's generated fallbacks._
 
 ## Features
 
@@ -60,7 +62,7 @@ _Screenshots use made-up movie titles; posters are the app's generated fallbacks
 | --- | --- | --- |
 | **Quick Ranking** | Groups movies by their Letterboxd star rating (half-star steps). Only the groups you pick are sorted, with merge sort *inside* each group; groups are ordered by rating. Approximate by design. | Sum of merge sort inside the chosen groups — e.g. 74 movies, of which 44 are rated ≥ 4★ (groups of 3, 14 and 27): ≤ 148. 200 movies, all groups (typical spread over 9 groups): ≈ 800; only ≥ 4★ (75 movies): ≈ 300. |
 | **Top 10** | Knockout tournament: the winner takes n−1 comparisons, each next place only replays the previous winner's path (≤ ⌈log₂n⌉). Candidates can be pre-selected by rating — the result then only covers those movies, which the app says clearly. | ≤ 136 / 271 / 580 (e.g. 15 candidates: ≤ 50) |
-| **Full Ranking** | Balanced merge sort of the whole collection, unchanged from before. | ≤ 391 / 1 345 / 3 989 |
+| **Full Ranking** | Balanced merge sort of the whole collection; the most detailed result. | ≤ 391 / 1 345 / 3 989 |
 
 Before starting, the picker shows the number of movies, the worst case, the
 expected range for *you* (answers you already gave are reused) and a rough
@@ -177,7 +179,8 @@ automatically only when the match is reliable:
 
 Everything else is marked **"needs review"** instead of guessing. "Find
 posters & details" can look up missing posters or **re-check earlier automatic
-matches** with these rules (useful for matches made by the first version).
+matches** with these rules (useful for matches made by earlier, less strict
+versions).
 Posters you uploaded, linked or picked in the TMDB search are never changed by
 automatic lookups. In the movie dialog you can search TMDB by any query, filter
 by movies / TV series, see title, year, type and poster, and pick the right
@@ -190,12 +193,11 @@ the required notice in _Settings → About_:
 
 > This product uses the TMDB API but is not endorsed or certified by TMDB.
 
-TMDB also asks apps to display one of its approved logos. The logo file is
-**not included yet**, because it has to be downloaded from TMDB's
-[logos & attribution page](https://www.themoviedb.org/about/logos-attribution).
-Save an approved logo as `src/assets/tmdb-logo.svg` and it will appear next to
-the notice automatically. Do this before making the app public with TMDB
-enabled.
+Next to the notice, the app shows the official TMDB logo
+([`src/assets/tmdb-logo.svg`](src/assets/tmdb-logo.svg)), an approved version
+from TMDB's [logos & attribution page](https://www.themoviedb.org/about/logos-attribution),
+used unaltered and less prominent than Filmoteka's own name. The About section
+also links to https://www.themoviedb.org.
 
 TMDB's free API is for non-commercial use; see the
 [TMDB API Terms of Use](https://www.themoviedb.org/api-terms-of-use).
@@ -242,6 +244,7 @@ src/
   dialogs/                add/edit movie, CSV import, poster lookup
   pages/                  Dashboard, Library, Ranking (+ Results), Statistics, Settings
   styles/                 tokens.css (both themes), app.css
+  assets/tmdb-logo.svg    official TMDB attribution logo
 e2e/                      Playwright tests
 ```
 
@@ -262,7 +265,6 @@ e2e/                      Playwright tests
 
 - Data lives in one browser; there is no sync between devices (by design for
   now — use backup/restore to move data).
-- The official TMDB logo still has to be added (see above).
 - Quick Ranking assumes your star ratings are right between groups; a movie
   can only move within its group (or by manual adjustment).
 - Top 10 could be extended to "Top N" with a configurable N.
@@ -275,7 +277,8 @@ e2e/                      Playwright tests
 This project was designed and developed by Danielius with the help of AI tools.
 The redesign (analysis of the original code, ranking algorithm rewrite, CSV and
 storage modules, UI implementation, translations and tests) was carried out
-with Anthropic’s Claude. The author reviews and tests the changes before they are merged.
+with Anthropic’s Claude. The author reviewed the changes and tested the app with
+a real 74-movie Letterboxd collection and the TMDB API before merging.
 
 ## License
 

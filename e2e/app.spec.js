@@ -245,6 +245,13 @@ test("works without an API key and never calls TMDB", async ({ page }, testInfo)
   await page.goto("/#/library");
   await page.getByRole("button", { name: /Film 01.*open details/ }).click();
   await expect(page.getByText("Add your TMDB key in")).toBeVisible();
+  // TMDB attribution: notice + official logo, large enough to read
+  await page.keyboard.press("Escape");
+  await page.goto("/#/settings");
+  await expect(page.getByText("This product uses the TMDB API but is not endorsed or certified by TMDB.")).toBeVisible();
+  const logo = page.getByTestId("tmdb-logo");
+  await expect(logo).toBeVisible();
+  expect((await logo.boundingBox()).height).toBeGreaterThanOrEqual(48);
   expect(testInfo.tmdbRequests).toHaveLength(0);
 });
 

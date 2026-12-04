@@ -416,7 +416,7 @@ p {
 }
 .btn--danger {
   background: var(--danger);
-  color: #fff;
+  color: var(--danger-ink);
 }
 .btn--danger:hover:not(:disabled) {
   filter: brightness(1.08);
@@ -673,8 +673,9 @@ kbd {
   margin-left: 2px;
 }
 .stat__value--sm {
-  font-size: 28px;
+  font-size: clamp(20px, 5vw, 28px);
   padding-top: 8px;
+  white-space: nowrap;
 }
 .stat__hint {
   font-size: 13px;
@@ -796,6 +797,23 @@ kbd {
   font-family: var(--font-mono);
   font-size: clamp(9px, 7cqi, 14px);
   opacity: 0.75;
+}
+.poster-fallback__initial {
+  display: none;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 18px;
+}
+/* Thumbnails: show only the initial */
+@container (max-width: 72px) {
+  .poster-fallback__title,
+  .poster-fallback__year,
+  .poster-fallback__perf {
+    display: none;
+  }
+  .poster-fallback__initial {
+    display: block;
+  }
 }
 .poster-fallback__perf {
   position: absolute;
@@ -1115,6 +1133,10 @@ kbd {
   .movie-form__poster {
     grid-column: 1 / -1;
     grid-template-columns: 112px 1fr;
+    align-items: start;
+  }
+  .movie-form__poster-actions {
+    align-content: start;
   }
 }
 .tmdb-search {

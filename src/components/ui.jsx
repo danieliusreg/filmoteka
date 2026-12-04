@@ -24,7 +24,11 @@ export function Dialog({ title, onClose, children, footer, size = "md", labelled
   const ref = useRef(null);
   useEffect(() => {
     const d = ref.current;
-    if (d && !d.open) d.showModal();
+    if (d && !d.open) {
+      d.showModal();
+      // Move focus to the first field marked with data-autofocus (if any).
+      d.querySelector("[data-autofocus]")?.focus();
+    }
     const onCancel = (e) => {
       e.preventDefault();
       onClose();

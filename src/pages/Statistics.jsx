@@ -68,7 +68,7 @@ export default function Statistics() {
         <section className="card">
           <h2 className="card__title">{t("stats.byDecade")}</h2>
           {s.decades.length ? (
-            <Bars label={t("stats.byDecade")} rows={s.decades.map((d) => ({ key: d.decade, label: `${d.decade}s`, value: d.count }))} />
+            <Bars label={t("stats.byDecade")} rows={s.decades.map((d) => ({ key: d.decade, label: t("stats.decade", { d: d.decade }), value: d.count }))} />
           ) : (
             <p className="muted">{t("stats.noYears")}</p>
           )}

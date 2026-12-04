@@ -54,6 +54,7 @@ const en = {
   "stats.progress": "Ranking progress",
   "stats.subtitle": "Calculated from your own collection.",
   "stats.span": "Release years",
+  "stats.decade": "{d}s",
   "stats.decadesCount": "Decades",
   "stats.byDecade": "Movies by decade",
   "stats.noYears": "None of your movies has a release year yet.",

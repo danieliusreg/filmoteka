@@ -14,6 +14,7 @@ export function PosterFallback({ title, year }) {
   return (
     <div className="poster-fallback" style={{ "--hue": hue }} aria-hidden="true">
       <span className="poster-fallback__perf" />
+      <span className="poster-fallback__initial">{Array.from((title || "?").trim())[0]?.toUpperCase()}</span>
       <span className="poster-fallback__title">{title}</span>
       {year ? <span className="poster-fallback__year">{year}</span> : null}
       <span className="poster-fallback__perf poster-fallback__perf--bottom" />

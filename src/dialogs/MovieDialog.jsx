@@ -27,9 +27,6 @@ export function MovieDialog({ movieId }) {
   const fileRef = useRef(null);
   const titleRef = useRef(null);
 
-  useEffect(() => {
-    titleRef.current?.focus();
-  }, []);
   useEffect(() => () => upload && URL.revokeObjectURL(upload.url), [upload]);
 
   const parsedYear = parseYear(year);
@@ -205,6 +202,7 @@ export function MovieDialog({ movieId }) {
             <span className="field__label">{t("movie.title")} *</span>
             <input
               ref={titleRef}
+              data-autofocus
               className="input"
               value={title}
               onChange={(e) => {

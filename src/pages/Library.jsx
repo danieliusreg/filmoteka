@@ -122,7 +122,7 @@ export default function Library() {
           <option value="all">{t("library.allDecades")}</option>
           {decades.map((d) => (
             <option key={d} value={String(d)}>
-              {d}s
+              {t("stats.decade", { d })}
             </option>
           ))}
         </select>

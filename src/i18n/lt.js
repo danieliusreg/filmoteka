@@ -54,6 +54,7 @@ const lt = {
   "stats.progress": "Reitingavimo progresas",
   "stats.subtitle": "Apskaičiuota iš tavo kolekcijos.",
   "stats.span": "Išleidimo metai",
+  "stats.decade": "{d}-ieji",
   "stats.decadesCount": "Dešimtmečiai",
   "stats.byDecade": "Filmai pagal dešimtmečius",
   "stats.noYears": "Nė vienas filmas dar neturi išleidimo metų.",

@@ -1,0 +1,88 @@
+/* ── Design tokens ─────────────────────────────────────────────────────────
+   "Projection room": warm graphite, posters as the only loud element,
+   one restrained tungsten-amber accent. Contrast checked against WCAG AA. */
+
+:root {
+  --font-display: "Fraunces Variable", "Fraunces", Georgia, "Times New Roman", serif;
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 8px;
+
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+
+  --sidebar-w: 236px;
+  --rail-w: 72px;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --t-fast: 140ms;
+  --t-med: 220ms;
+
+  color-scheme: dark;
+}
+
+/* Dark (default) */
+:root,
+:root[data-theme="dark"] {
+  --bg: #0f0f11;
+  --surface: #17171a;
+  --surface-2: #1f1f23;
+  --surface-3: #27272c;
+  --line: #2a2a2f;
+  --line-strong: #3a3a41;
+  --text: #edebe6;
+  --text-2: #a8a59d;
+  --text-3: #8b8880;
+  --accent: #e3a64b;
+  --accent-hover: #edb662;
+  --accent-ink: #1a1306;
+  --accent-soft: rgba(227, 166, 75, 0.12);
+  --accent-line: rgba(227, 166, 75, 0.45);
+  --danger: #e8645c;
+  --danger-ink: #1c0a08;
+  --danger-soft: rgba(224, 87, 79, 0.12);
+  --success: #6dbb85;
+  --success-soft: rgba(109, 187, 133, 0.12);
+  --scrim: rgba(8, 8, 10, 0.72);
+  --poster-edge: rgba(255, 255, 255, 0.07);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --fallback-l: 17%;
+  --fallback-s: 18%;
+  --fallback-text: rgba(237, 235, 230, 0.85);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f5f4f1;
+  --surface: #ffffff;
+  --surface-2: #f8f7f4;
+  --surface-3: #eeece7;
+  --line: #e3e1dc;
+  --line-strong: #cfccc5;
+  --text: #17171a;
+  --text-2: #5e5b55;
+  --text-3: #6f6c65;
+  --accent: #9a5a0b;
+  --accent-hover: #844c07;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(154, 90, 11, 0.09);
+  --accent-line: rgba(154, 90, 11, 0.4);
+  --danger: #b83a32;
+  --danger-ink: #ffffff;
+  --danger-soft: rgba(184, 58, 50, 0.08);
+  --success: #2f7a49;
+  --success-soft: rgba(47, 122, 73, 0.1);
+  --scrim: rgba(20, 20, 22, 0.66);
+  --poster-edge: rgba(0, 0, 0, 0.08);
+  --shadow-pop: 0 12px 32px rgba(30, 25, 15, 0.14);
+  --fallback-l: 84%;
+  --fallback-s: 22%;
+  --fallback-text: rgba(23, 23, 26, 0.82);
+}

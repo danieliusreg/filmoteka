@@ -58,7 +58,7 @@ _Screenshots use made-up movie titles; posters are the app's generated fallbacks
 
 | Mode | How it works | Questions (worst case) for 74 / 200 / 500 movies |
 | --- | --- | --- |
-| **Quick Ranking** | Groups movies by their Letterboxd star rating (half-star steps). Only the groups you pick are sorted, with merge sort *inside* each group; groups are ordered by rating. Approximate by design. | Sum of merge sort inside the chosen groups — e.g. 74 movies rated ≥ 4★ in three groups of 3/14/27: ≤ 148. 200 movies, all groups (typical spread over 9 groups): ≈ 800; only ≥ 4★ (75 movies): ≈ 300. |
+| **Quick Ranking** | Groups movies by their Letterboxd star rating (half-star steps). Only the groups you pick are sorted, with merge sort *inside* each group; groups are ordered by rating. Approximate by design. | Sum of merge sort inside the chosen groups — e.g. 74 movies, of which 44 are rated ≥ 4★ (groups of 3, 14 and 27): ≤ 148. 200 movies, all groups (typical spread over 9 groups): ≈ 800; only ≥ 4★ (75 movies): ≈ 300. |
 | **Top 10** | Knockout tournament: the winner takes n−1 comparisons, each next place only replays the previous winner's path (≤ ⌈log₂n⌉). Candidates can be pre-selected by rating — the result then only covers those movies, which the app says clearly. | ≤ 136 / 271 / 580 (e.g. 15 candidates: ≤ 50) |
 | **Full Ranking** | Balanced merge sort of the whole collection, unchanged from before. | ≤ 391 / 1 345 / 3 989 |
 

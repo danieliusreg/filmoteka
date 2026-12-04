@@ -1,2 +1,29 @@
 <!doctype html>
-<html lang="lt"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>Filmoteka</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="Filmoteka — a personal movie collection and pairwise ranking app." />
+    <meta name="theme-color" content="#0F0F11" />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Filmoteka</title>
+    <script>
+      // Apply the saved theme and language before first paint (no flash).
+      (function () {
+        try {
+          var s = JSON.parse(localStorage.getItem("filmoteka:v3:settings") || "{}");
+          var theme = s.theme === "light" || s.theme === "dark" ? s.theme : window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+          document.documentElement.dataset.theme = theme;
+          if (s.lang === "lt") document.documentElement.lang = "lt";
+        } catch (e) {
+          document.documentElement.dataset.theme = "dark";
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

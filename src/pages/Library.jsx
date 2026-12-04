@@ -4,18 +4,19 @@ import { useApp } from "../state/AppContext.jsx";
 import { PageHeader, Button, EmptyState, Segmented, IconButton, ConfirmDialog } from "../components/ui.jsx";
 import { MovieTile } from "../components/MovieTile.jsx";
 import { Poster } from "../components/Poster.jsx";
-import { normalizeTitle, duplicateIds } from "../lib/movies.js";
+import { normalizeTitle, duplicateIds, starLabel } from "../lib/movies.js";
 import { decadeOf } from "../lib/stats.js";
 import { formatDate } from "../i18n/index.js";
 
 const collator = (lang) => new Intl.Collator(lang, { sensitivity: "base", numeric: true });
 
 export default function Library() {
-  const { t, settings, setSetting, movies, positions, rankingStatus, rank, openDialog, deleteMovie, notify, genreName, tmdb } = useApp();
+  const { t, settings, setSetting, movies, positions, rankingStatus, view: rankView, openDialog, deleteMovie, notify, genreName, tmdb } = useApp();
   const [query, setQuery] = useState("");
   const [decade, setDecade] = useState("all");
   const [genre, setGenre] = useState("all");
   const [status, setStatus] = useState("all");
+  const [ratingFilter, setRatingFilter] = useState("all");
   const [toDelete, setToDelete] = useState(null);
 
   const sort = settings.librarySort;
@@ -40,6 +41,10 @@ export default function Library() {
       if (status === "unranked" && positions.has(m.id)) return false;
       if (status === "duplicates" && !dupIds.has(m.id)) return false;
       if (status === "noPoster" && (m.posterPath || m.posterUrl || m.hasUpload)) return false;
+      if (status === "review" && m.matchStatus !== "unsure") return false;
+      if (ratingFilter === "rated" && !m.rating) return false;
+      if (ratingFilter === "unrated" && m.rating) return false;
+      if (ratingFilter.startsWith("min-") && !(m.rating >= Number(ratingFilter.slice(4)))) return false;
       return true;
     });
     const byTitle = (a, b) => col.compare(a.title, b.title);
@@ -51,9 +56,11 @@ export default function Library() {
       "year-desc": (a, b) => (b.year ?? -1) - (a.year ?? -1) || byTitle(a, b),
       "year-asc": (a, b) => (a.year ?? 99999) - (b.year ?? 99999) || byTitle(a, b),
       rank: (a, b) => (positions.get(a.id) ?? 1e9) - (positions.get(b.id) ?? 1e9) || byTitle(a, b),
+      "rating-desc": (a, b) => (b.rating ?? 0) - (a.rating ?? 0) || byTitle(a, b),
+      "rating-asc": (a, b) => (a.rating ?? 99) - (b.rating ?? 99) || byTitle(a, b),
     }[sort] || byTitle;
     return [...list].sort(cmp);
-  }, [movies, query, decade, genre, status, sort, positions, dupIds, settings.lang]);
+  }, [movies, query, decade, genre, status, ratingFilter, sort, positions, dupIds, settings.lang]);
 
   if (movies.length === 0) {
     return (
@@ -78,8 +85,9 @@ export default function Library() {
     );
   }
 
-  const filtersActive = query || decade !== "all" || genre !== "all" || status !== "all";
-  const missingTmdb = movies.filter((m) => !m.tmdbId).length;
+  const filtersActive = query || decade !== "all" || genre !== "all" || status !== "all" || ratingFilter !== "all";
+  const reviewCount = movies.filter((m) => m.matchStatus === "unsure").length;
+  const hasRatings = movies.some((m) => m.rating);
 
   return (
     <div className="page">
@@ -88,7 +96,7 @@ export default function Library() {
         subtitle={t("count.movies", { n: movies.length })}
         actions={
           <>
-            {tmdb && missingTmdb ? (
+            {tmdb ? (
               <Button icon={ImageDown} onClick={() => openDialog("find-posters")}>
                 {t("posters.find")}
               </Button>
@@ -114,7 +122,9 @@ export default function Library() {
           <option value="title-desc">{t("sort.titleDesc")}</option>
           <option value="year-desc">{t("sort.yearDesc")}</option>
           <option value="year-asc">{t("sort.yearAsc")}</option>
-          <option value="rank" disabled={rankingStatus !== "done"}>
+          <option value="rating-desc">{t("sort.ratingDesc")}</option>
+          <option value="rating-asc">{t("sort.ratingAsc")}</option>
+          <option value="rank" disabled={positions.size === 0}>
             {t("sort.rank")}
           </option>
         </select>
@@ -136,16 +146,33 @@ export default function Library() {
             ))}
           </select>
         ) : null}
-        <select className="select" value={status} onChange={(e) => setStatus(e.target.value)} aria-label={t("library.status")}>
+        <select className="select" value={ratingFilter} onChange={(e) => setRatingFilter(e.target.value)} aria-label={t("library.rating")} data-testid="rating-filter">
+          <option value="all">{t("library.anyRating")}</option>
+          {hasRatings ? (
+            <>
+              <option value="rated">{t("library.rated")}</option>
+              <option value="unrated">{t("library.unrated")}</option>
+              {[4.5, 4, 3.5, 3, 2].map((r) => (
+                <option key={r} value={`min-${r}`}>
+                  {t("library.minRating", { stars: starLabel(r) })}
+                </option>
+              ))}
+            </>
+          ) : (
+            <option value="unrated">{t("library.unrated")}</option>
+          )}
+        </select>
+        <select className="select" value={status} onChange={(e) => setStatus(e.target.value)} aria-label={t("library.status")} data-testid="status-filter">
           <option value="all">{t("library.allMovies")}</option>
-          <option value="ranked" disabled={rankingStatus !== "done"}>
+          <option value="ranked" disabled={positions.size === 0}>
             {t("library.ranked")}
           </option>
-          <option value="unranked" disabled={rankingStatus !== "done"}>
+          <option value="unranked" disabled={positions.size === 0}>
             {t("library.unranked")}
           </option>
           <option value="duplicates">{t("library.duplicates", { n: dupIds.size })}</option>
           <option value="noPoster">{t("library.noPoster")}</option>
+          {reviewCount ? <option value="review">{t("library.review", { n: reviewCount })}</option> : null}
         </select>
         <Segmented
           label={t("library.view")}
@@ -179,6 +206,7 @@ export default function Library() {
               </th>
               <th scope="col">{t("movie.title")}</th>
               <th scope="col" className="num">{t("movie.year")}</th>
+              <th scope="col">{t("movie.rating")}</th>
               <th scope="col" className="num hide-mobile">{t("library.rank")}</th>
               <th scope="col" className="hide-mobile">{t("library.added")}</th>
               <th scope="col">
@@ -197,6 +225,7 @@ export default function Library() {
                   {dupIds.has(m.id) ? <span className="pill">{t("library.dupBadge")}</span> : null}
                 </td>
                 <td className="num mono">{m.year ?? "—"}</td>
+                <td>{m.rating ? <span className="stars" aria-label={t("rating.aria", { n: m.rating })}>{starLabel(m.rating)}</span> : <span className="muted">—</span>}</td>
                 <td className="num mono hide-mobile">{positions.get(m.id) ?? "—"}</td>
                 <td className="muted hide-mobile">{formatDate(m.addedAt, settings.lang)}</td>
                 <td className="table__actions">
@@ -212,7 +241,7 @@ export default function Library() {
       {toDelete ? (
         <ConfirmDialog
           title={t("movie.deleteTitle", { title: toDelete.title })}
-          message={rankingStatus !== "none" && rank.rankedIds.has(toDelete.id) ? t("movie.deleteRankedWarning") : t("movie.deleteWarning")}
+          message={rankView?.memberIds.has(toDelete.id) ? t("movie.deleteRankedWarning") : t("movie.deleteWarning")}
           confirmLabel={t("action.delete")}
           onCancel={() => setToDelete(null)}
           onConfirm={() => {

@@ -135,14 +135,14 @@ function TmdbSettings() {
 }
 
 function DataSettings() {
-  const { t, movies, rank, rankingStatus, movieMap, positions, openDialog, exportBackup, restoreBackup, deleteEverything, notify } = useApp();
+  const { t, movies, primary, movieMap, positions, openDialog, exportBackup, restoreBackup, deleteEverything, notify } = useApp();
   const [restore, setRestore] = useState(null); // parsed backup awaiting confirmation
   const [confirmWipe, setConfirmWipe] = useState(false);
   const [wipeChecked, setWipeChecked] = useState(false);
   const fileRef = useRef(null);
 
   const exportCollection = () => downloadText(`filmoteka-collection-${today()}.csv`, collectionToCSV(movies, (id) => positions.get(id)));
-  const exportRanking = () => downloadText(`filmoteka-ranking-${today()}.csv`, rankingToCSV(rank.result.map((id) => movieMap.get(id))));
+  const exportRanking = () => downloadText(`filmoteka-ranking-${today()}.csv`, rankingToCSV(primary.result.map((id) => movieMap.get(id))));
   const backup = async () => {
     const data = await exportBackup();
     downloadText(`filmoteka-backup-${today()}.json`, JSON.stringify(data, null, 2), "application/json");
@@ -170,8 +170,8 @@ function DataSettings() {
           CSV
         </Button>
       </SettingRow>
-      <SettingRow label={t("data.exportRanking")} hint={rankingStatus === "done" ? t("data.exportRankingHint") : t("data.exportRankingUnavailable")}>
-        <Button icon={Download} onClick={exportRanking} disabled={rankingStatus !== "done"}>
+      <SettingRow label={t("data.exportRanking")} hint={primary ? t(`data.exportRankingHint_${primary.mode}`) : t("data.exportRankingUnavailable")}>
+        <Button icon={Download} onClick={exportRanking} disabled={!primary}>
           CSV
         </Button>
       </SettingRow>

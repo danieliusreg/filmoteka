@@ -3,7 +3,7 @@ import { loadData, saveData, loadSettings, saveSettings, loadTmdbKey, saveTmdbKe
 import { putPoster, getPoster, deletePoster, clearPosters, dataUrlToBlob, blobToDataUrl } from "../lib/storage/posters.js";
 import { buildBackup } from "../lib/storage/backup.js";
 import { createMovie, sanitizeMovie } from "../lib/movies.js";
-import { computeRanking, createRankingState, recordChoice, undoChoice, addToRanking } from "../lib/ranking/engine.js";
+import * as R from "../lib/ranking/store.js";
 import { createTmdbClient } from "../lib/api/tmdb.js";
 import { makeT } from "../i18n/index.js";
 
@@ -167,21 +167,57 @@ export function AppProvider({ children }) {
     [removeUpload],
   );
 
-  // ── Ranking ────────────────────────────────────────────────────────────
-  const rank = useMemo(() => computeRanking(ranking, isAlive), [ranking, isAlive]);
-  const rankingStatus = !ranking ? "none" : rank.done ? "done" : "inProgress";
-  const unranked = useMemo(() => (ranking ? movies.filter((m) => !rank.rankedIds.has(m.id)) : movies), [movies, ranking, rank]);
+  // ── Ranking (three modes, one shared answer log) ──────────────────────
+  const ratingOf = useCallback((id) => movieMap.get(id)?.rating ?? null, [movieMap]);
+  const ctx = useMemo(() => ({ isAlive, ratingOf }), [isAlive, ratingOf]);
+  const views = useMemo(() => {
+    const out = {};
+    for (const m of R.MODES) out[m] = ranking ? R.computeMode(ranking, m, ctx) : null;
+    return out;
+  }, [ranking, ctx]);
+  const activeMode = ranking?.active || null;
+  const view = activeMode ? views[activeMode] : null;
+  const rankingStatus = !view ? "none" : view.done ? "done" : "inProgress";
+  // Shown on the dashboard, statistics and library: the active ranking when it
+  // is finished, otherwise the most complete finished one.
+  const primary = useMemo(() => {
+    if (view?.done) return { mode: view.mode, result: view.result };
+    for (const m of ["full", "quick", "top10"]) if (views[m]?.done) return { mode: m, result: views[m].result };
+    return null;
+  }, [view, views]);
+  const unranked = useMemo(() => (view ? movies.filter((m) => !view.memberIds.has(m.id)) : []), [movies, view]);
   const positions = useMemo(() => {
     const map = new Map();
-    if (rank.done && ranking) rank.result.forEach((id, i) => map.set(id, i + 1));
+    primary?.result.forEach((id, i) => map.set(id, i + 1));
     return map;
-  }, [rank, ranking]);
+  }, [primary]);
 
-  const startRanking = useCallback(() => setRanking(createRankingState(movies.map((m) => m.id))), [movies]);
-  const choose = useCallback((winner, loser) => setRanking((s) => (s ? recordChoice(s, winner, loser, isAlive) : s)), [isAlive]);
-  const undo = useCallback(() => setRanking((s) => (s ? undoChoice(s, isAlive) : s)), [isAlive]);
-  const resetRanking = useCallback(() => setRanking(null), []);
-  const rankNewMovies = useCallback(() => setRanking((s) => (s ? addToRanking(s, unranked.map((m) => m.id)) : s)), [unranked]);
+  const update = useCallback((fn) => setRanking((s) => (s ? fn(s) : s)), []);
+  const startMode = useCallback(
+    (mode, opts = {}) => setRanking((s) => R.startSession(s, mode, { ...opts, ids: movies.map((m) => m.id) }, ctx)),
+    [movies, ctx],
+  );
+  const choose = useCallback((w, l) => update((s) => R.choose(s, s.active, w, l, ctx)), [update, ctx]);
+  const skipPair = useCallback(() => update((s) => R.skip(s, s.active, ctx)), [update, ctx]);
+  const tiePair = useCallback(() => update((s) => R.tie(s, s.active, ctx)), [update, ctx]);
+  const undo = useCallback(() => update((s) => R.undo(s, s.active, ctx)), [update, ctx]);
+  const setActiveMode = useCallback((mode) => update((s) => R.setActive(s, mode)), [update]);
+  const setManualOrder = useCallback((ids) => update((s) => R.setManual(s, s.active, ids)), [update]);
+  const setModeOptions = useCallback((opts) => update((s) => R.setOptions(s, s.active, opts)), [update]);
+  const deleteMode = useCallback((mode) => update((s) => R.deleteSession(s, mode, ctx)), [update, ctx]);
+  const rankNewMovies = useCallback(() => update((s) => R.addToSession(s, s.active, unranked.map((m) => m.id))), [update, unranked]);
+
+  /** Applies rating changes from a ratings.csv import. */
+  const applyRatingUpdates = useCallback((updates) => {
+    if (!updates.length) return;
+    const byId = new Map(updates.map((u) => [u.movie.id, u]));
+    setMovies((list) =>
+      list.map((m) => {
+        const u = byId.get(m.id);
+        return u ? sanitizeMovie({ ...m, rating: u.rating, ratingSource: "letterboxd", letterboxdUri: m.letterboxdUri || u.letterboxdUri || null }) || m : m;
+      }),
+    );
+  }, []);
 
   // ── TMDB ───────────────────────────────────────────────────────────────
   const tmdb = useMemo(() => (tmdbKey ? createTmdbClient(tmdbKey) : null), [tmdbKey]);
@@ -274,15 +310,25 @@ export function AppProvider({ children }) {
     saveUpload,
     removeUpload,
     ranking,
-    rank,
+    views,
+    view,
+    activeMode,
     rankingStatus,
+    primary,
     unranked,
     positions,
-    startRanking,
+    startMode,
     choose,
+    skipPair,
+    tiePair,
     undo,
-    resetRanking,
+    setActiveMode,
+    setManualOrder,
+    setModeOptions,
+    deleteMode,
     rankNewMovies,
+    applyRatingUpdates,
+    rankCtx: ctx,
     tmdb,
     tmdbKey,
     setTmdbKey,

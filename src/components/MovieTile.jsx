@@ -1,5 +1,6 @@
 import { useApp } from "../state/AppContext.jsx";
 import { Poster } from "./Poster.jsx";
+import { starLabel } from "../lib/movies.js";
 
 /** Poster card. Click/Enter opens the edit dialog. */
 export function MovieTile({ movie, position, badge, size = "md", onOpen }) {
@@ -17,7 +18,14 @@ export function MovieTile({ movie, position, badge, size = "md", onOpen }) {
           <span className="tile__title" title={movie.title}>
             {movie.title}
           </span>
-          <span className="tile__year">{movie.year ?? "—"}</span>
+          <span className="tile__year">
+            {movie.year ?? "—"}
+            {movie.rating ? (
+              <span className="tile__stars" aria-label={t("rating.aria", { n: movie.rating })}>
+                {starLabel(movie.rating)}
+              </span>
+            ) : null}
+          </span>
         </div>
       </button>
     </article>

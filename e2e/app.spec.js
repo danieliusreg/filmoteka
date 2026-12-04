@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { openAddMovie, seed, makeMovies, answerOnce, rankToEnd, readDownload, numberOf, TINY_PNG, FAKE_KEY } from "./helpers.js";
+import { startMode, makeRatedMovies, openAddMovie, seed, makeMovies, answerOnce, rankToEnd, readDownload, numberOf, TINY_PNG, FAKE_KEY } from "./helpers.js";
 
 // No test may talk to the real TMDB API. Requests are counted and stubbed.
 test.beforeEach(async ({ page }, testInfo) => {
@@ -96,8 +96,7 @@ test("ranking: correct order, undo, double-click guard, resume after reload, exp
   const movies = makeMovies(7);
   movies[3].title = "=Film 04"; // formula-like title must be neutralised in CSV
   await seed(page, { movies });
-  await page.goto("/#/ranking");
-  await page.getByTestId("start-ranking").click();
+  await startMode(page, "full");
 
   // Undo
   const first = await answerOnce(page);
@@ -136,8 +135,7 @@ test("ranking: correct order, undo, double-click guard, resume after reload, exp
 
 test("ranking survives collection changes without losing answers", async ({ page }) => {
   await seed(page, { movies: makeMovies(6) });
-  await page.goto("/#/ranking");
-  await page.getByTestId("start-ranking").click();
+  await startMode(page, "full");
   for (let i = 0; i < 4; i++) await answerOnce(page);
 
   // delete one movie mid-ranking, add a new one
@@ -280,12 +278,13 @@ test("no horizontal overflow on any page", async ({ page }) => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow, r).toBeLessThanOrEqual(0);
   }
-  await page.goto("/#/ranking");
-  await page.getByTestId("start-ranking").click();
+  await startMode(page, "full");
+  await page.evaluate(() => window.scrollTo(0, 0));
   // both choices and the undo button fit in the first screen
   await expect(page.getByTestId("choice-left")).toBeInViewport();
   await expect(page.getByTestId("choice-right")).toBeInViewport();
   await expect(page.getByTestId("undo")).toBeInViewport();
+  await expect(page.getByTestId("skip")).toBeInViewport();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(0);
 });

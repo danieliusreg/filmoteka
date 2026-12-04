@@ -67,3 +67,18 @@ export async function openAddMovie(page) {
   }
   await page.locator("input[name=title]").waitFor();
 }
+
+/** Opens the Ranking page and starts a mode with its default options. */
+export async function startMode(page, mode) {
+  await page.goto("/#/ranking");
+  const picker = page.getByTestId(`mode-${mode}`);
+  if (!(await picker.isVisible())) await page.getByTestId("new-ranking").click();
+  await page.getByTestId(`mode-${mode}`).click();
+  await page.getByTestId("start-ranking").click();
+  await page.getByTestId("choice-left").waitFor();
+}
+
+/** Synthetic movies with star ratings: `ratings` is an array of numbers. */
+export function makeRatedMovies(ratings) {
+  return ratings.map((rating, i) => ({ ...makeMovies(1, i + 1)[0], rating, ratingSource: "letterboxd" }));
+}

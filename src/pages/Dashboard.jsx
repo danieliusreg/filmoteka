@@ -45,7 +45,7 @@ function QuickAdd() {
 }
 
 function RankingCard() {
-  const { t, rankingStatus, rank, movies, unranked, startRanking, rankNewMovies } = useApp();
+  const { t, rankingStatus, view, activeMode, movies, unranked, rankNewMovies } = useApp();
   let body;
   if (movies.length < 2) {
     body = <p className="muted">{t("ranking.needTwo")}</p>;
@@ -53,24 +53,19 @@ function RankingCard() {
     body = (
       <>
         <p className="muted">{t("dashboard.rankIntro", { n: movies.length })}</p>
-        <Button
-          variant="primary"
-          icon={ListOrdered}
-          onClick={() => {
-            startRanking();
-            navigate("ranking");
-          }}
-        >
-          {t("ranking.start")}
+        <Button variant="primary" icon={ListOrdered} onClick={() => navigate("ranking")} data-testid="dashboard-choose-mode">
+          {t("ranking.chooseMode")}
         </Button>
       </>
     );
   } else if (rankingStatus === "inProgress") {
-    const total = rank.answered + rank.remainingMax;
+    const total = view.answeredInMode + view.remainingMax;
     body = (
       <>
-        <p className="muted">{t("ranking.progressText", { done: rank.answered, min: rank.remainingMin, max: rank.remainingMax })}</p>
-        <ProgressBar value={rank.answered} max={total} label={t("ranking.progress")} />
+        <p className="muted">
+          <strong className="text">{t(`mode.${activeMode}.name`)}</strong> · {t("ranking.progressText", { done: view.answeredInMode, min: view.remainingMin, max: view.remainingMax })}
+        </p>
+        <ProgressBar value={view.answeredInMode} max={total} label={t("ranking.progress")} />
         <Button variant="primary" icon={ArrowRight} onClick={() => navigate("ranking")}>
           {t("ranking.continue")}
         </Button>
@@ -79,7 +74,9 @@ function RankingCard() {
   } else {
     body = (
       <>
-        <p className="muted">{t("dashboard.rankDone", { n: rank.result.length })}</p>
+        <p className="muted">
+          <strong className="text">{t(`mode.${activeMode}.name`)}</strong> · {t(`dashboard.rankDone_${activeMode}`, { n: view.result.length })}
+        </p>
         <div className="row-wrap">
           <Button icon={ArrowRight} onClick={() => navigate("results")}>
             {t("ranking.viewResults")}
@@ -108,7 +105,7 @@ function RankingCard() {
 }
 
 export default function Dashboard() {
-  const { t, movies, rank, rankingStatus, movieMap, openDialog } = useApp();
+  const { t, movies, view, rankingStatus, primary, positions, movieMap, openDialog } = useApp();
 
   if (movies.length === 0) {
     return (
@@ -133,14 +130,10 @@ export default function Dashboard() {
     );
   }
 
-  const rankedCount = rankingStatus === "done" ? rank.result.length : 0;
+  const rankedCount = positions.size;
   const progressPct =
-    rankingStatus === "none"
-      ? 0
-      : rankingStatus === "done"
-        ? Math.round((rank.result.length / movies.length) * 100)
-        : Math.round((rank.answered / Math.max(1, rank.answered + rank.remainingMax)) * 100);
-  const top = rankingStatus === "done" ? rank.result.slice(0, 5).map((id) => movieMap.get(id)) : [];
+    rankingStatus === "none" ? 0 : rankingStatus === "done" ? 100 : Math.round((view.answeredInMode / Math.max(1, view.answeredInMode + view.remainingMax)) * 100);
+  const top = primary ? primary.result.slice(0, 5).map((id) => movieMap.get(id)) : [];
   const recent = [...movies].sort((a, b) => (b.addedAt > a.addedAt ? 1 : b.addedAt < a.addedAt ? -1 : 0)).slice(0, 8);
 
   return (

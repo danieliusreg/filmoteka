@@ -24,8 +24,8 @@ function Bars({ rows, label }) {
 }
 
 export default function Statistics() {
-  const { t, movies, rank, rankingStatus, movieMap, genreName, tmdb } = useApp();
-  const s = useMemo(() => collectionStats(movies, { result: rankingStatus === "done" ? rank.result : null }), [movies, rank, rankingStatus]);
+  const { t, movies, primary, movieMap, genreName, tmdb } = useApp();
+  const s = useMemo(() => collectionStats(movies, { result: primary?.result ?? null }), [movies, primary]);
 
   if (movies.length === 0) {
     return (
@@ -40,7 +40,7 @@ export default function Statistics() {
     .filter((g) => genreName(g.id))
     .slice(0, 10)
     .map((g) => ({ key: g.id, label: genreName(g.id), value: g.count }));
-  const top10 = rankingStatus === "done" ? rank.result.slice(0, 10).map((id) => movieMap.get(id)) : [];
+  const top10 = primary ? primary.result.slice(0, 10).map((id) => movieMap.get(id)) : [];
 
   return (
     <div className="page">

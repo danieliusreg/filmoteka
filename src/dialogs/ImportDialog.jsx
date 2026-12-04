@@ -7,12 +7,13 @@ import { parseLetterboxdCSV, planImport } from "../lib/csv/letterboxd.js";
 const MAX_BYTES = 20 * 1024 * 1024;
 
 export function ImportDialog() {
-  const { t, movies, importEntries, closeDialog, openDialog, notify, tmdb, rankingStatus } = useApp();
+  const { t, movies, importEntries, applyRatingUpdates, closeDialog, openDialog, notify, tmdb, rankingStatus } = useApp();
   const [step, setStep] = useState("pick"); // pick | review | done
   const [error, setError] = useState(null);
   const [parsed, setParsed] = useState(null); // { fileName, entries, failed }
   const [mode, setMode] = useState("add");
   const [replaceConfirmed, setReplaceConfirmed] = useState(false);
+  const [overwriteManual, setOverwriteManual] = useState(false);
   const [summary, setSummary] = useState(null);
   const [dragOver, setDragOver] = useState(false);
   const fileRef = useRef(null);
@@ -32,19 +33,28 @@ export function ImportDialog() {
     }
     const r = parseLetterboxdCSV(text);
     if (!r.ok) return setError(t(`import.error.${r.error}`, { line: r.line }));
-    setParsed({ fileName: file.name, entries: r.entries, failed: r.failed });
+    setParsed({ fileName: file.name, entries: r.entries, failed: r.failed, hasRatings: r.hasRatings });
     setStep("review");
   };
 
-  const plan = parsed ? planImport(parsed.entries, movies, { replace: mode === "replace" }) : null;
+  const plan = parsed ? planImport(parsed.entries, movies, { replace: mode === "replace", overwriteManual }) : null;
   const invalidYears = parsed ? parsed.entries.filter((e) => e.invalidYear).length : 0;
+  const invalidRatings = parsed ? parsed.entries.filter((e) => e.invalidRating).length : 0;
+  const changes = plan ? plan.fresh.length + plan.ratingUpdates.length : 0;
 
   const doImport = () => {
     const created = importEntries(
-      plan.fresh.map(({ title, year, letterboxdUri }) => ({ title, year, letterboxdUri })),
+      plan.fresh.map(({ title, year, letterboxdUri, rating }) => ({ title, year, letterboxdUri, rating, ratingSource: rating ? "letterboxd" : null })),
       mode,
     );
-    const s = { imported: created.length, skipped: plan.duplicates.length, failed: parsed.failed.length };
+    if (mode === "add") applyRatingUpdates(plan.ratingUpdates);
+    const s = {
+      imported: created.length,
+      skipped: plan.duplicates.length,
+      failed: parsed.failed.length,
+      ratings: mode === "add" ? plan.ratingUpdates.length : 0,
+      kept: mode === "add" ? plan.ratingConflicts.length : 0,
+    };
     setSummary(s);
     setStep("done");
     notify(t("import.doneToast", { n: s.imported }), "success");
@@ -57,10 +67,14 @@ export function ImportDialog() {
         <Button
           variant={mode === "replace" ? "danger" : "primary"}
           onClick={doImport}
-          disabled={(mode === "replace" && !replaceConfirmed) || plan.fresh.length === 0}
+          disabled={(mode === "replace" && !replaceConfirmed) || changes === 0}
           data-testid="do-import"
         >
-          {mode === "replace" ? t("import.replaceButton", { n: plan.fresh.length }) : t("import.addButton", { n: plan.fresh.length })}
+          {mode === "replace"
+            ? t("import.replaceButton", { n: plan.fresh.length })
+            : plan.fresh.length === 0
+              ? t("import.updateRatingsButton", { n: plan.ratingUpdates.length })
+              : t("import.addButton", { n: plan.fresh.length })}
         </Button>
       </>
     ) : step === "done" ? (
@@ -123,6 +137,7 @@ export function ImportDialog() {
               <li>{t("import.step2")}</li>
               <li>{t("import.step3")}</li>
               <li>{t("import.step4")}</li>
+              <li>{t("import.step5")}</li>
             </ol>
             <p className="muted small">{t("import.privacy")}</p>
           </details>
@@ -146,6 +161,20 @@ export function ImportDialog() {
               <dd data-testid="count-failed">{parsed.failed.length}</dd>
             </div>
           </dl>
+          {parsed.hasRatings && mode === "add" ? (
+            <div className="notice notice--subtle" data-testid="ratings-summary">
+              <span>
+                {t("import.ratingsFound", { n: parsed.entries.filter((e) => e.rating).length })} {t("import.ratingsUpdate", { n: plan.ratingUpdates.length })}
+              </span>
+            </div>
+          ) : null}
+          {plan.ratingConflicts.length || (overwriteManual && mode === "add") ? (
+            <label className="checkbox notice notice--warning">
+              <input type="checkbox" checked={overwriteManual} onChange={(e) => setOverwriteManual(e.target.checked)} data-testid="overwrite-manual" />
+              <span>{t("import.overwriteManual", { n: plan.ratingConflicts.length || planImport(parsed.entries, movies, {}).ratingConflicts.length })}</span>
+            </label>
+          ) : null}
+          {invalidRatings ? <p className="muted small">{t("import.invalidRatings", { n: invalidRatings })}</p> : null}
           {parsed.failed.length ? (
             <details className="howto">
               <summary>{t("import.failedDetails")}</summary>
@@ -206,9 +235,8 @@ export function ImportDialog() {
         <div className="import import--done">
           <CircleCheck size={32} strokeWidth={1.5} className="accent" aria-hidden="true" />
           <p className="import-done__lead">{t("import.doneLead", { n: summary.imported })}</p>
-          <p className="muted">
-            {t("import.doneDetail", { skipped: summary.skipped, failed: summary.failed })}
-          </p>
+          <p className="muted">{t("import.doneDetail", { skipped: summary.skipped, failed: summary.failed })}</p>
+          {summary.ratings || summary.kept ? <p className="muted" data-testid="ratings-done">{t("import.ratingsDone", { n: summary.ratings, kept: summary.kept })}</p> : null}
           {!tmdb ? <p className="muted small">{t("import.noKeyPosters")}</p> : null}
         </div>
       ) : null}

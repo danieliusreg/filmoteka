@@ -20,6 +20,14 @@ const DYNAMIC = {
   "import.reason.": ["missingTitle", "titleTooLong"],
   "data.restoreError.": ["notJson", "notBackup", "newerVersion"],
   "tmdb.error.": ["invalidKey", "rateLimited", "offline", "notFound", "server", "aborted", "noKey"],
+  "mode.quick.": ["name", "text"],
+  "mode.top10.": ["name", "text"],
+  "mode.full.": ["name", "text"],
+  "dashboard.rankDone_": ["quick", "top10", "full"],
+  "data.exportRankingHint_": ["quick", "top10", "full"],
+  "ranking.doneTitle_": ["quick", "top10", "full"],
+  "results.summary_": ["quick", "top10", "full"],
+  "movie.": ["linkedTv", "linkedMovie", "typeTvShort", "typeMovieShort"],
   "storage.": ["dataCorrupted", "someMoviesSkipped", "migratedFromV2", "legacyUnreadable", "save_quota", "save_unavailable"],
 };
 

@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ImagePlus, Search, Trash2, Link2, LoaderCircle, TriangleAlert, ImageOff } from "lucide-react";
 import { useApp } from "../state/AppContext.jsx";
-import { Dialog, Button, ConfirmDialog } from "../components/ui.jsx";
+import { Dialog, Button, ConfirmDialog, Segmented } from "../components/ui.jsx";
 import { Poster } from "../components/Poster.jsx";
-import { parseYear, findDuplicate, isHttpUrl, MIN_YEAR, maxYear } from "../lib/movies.js";
+import { parseYear, findDuplicate, isHttpUrl, MIN_YEAR, maxYear, starLabel } from "../lib/movies.js";
 import { resizeImage } from "../lib/storage/posters.js";
 import { posterUrl } from "../lib/api/tmdb.js";
 
 export function MovieDialog({ movieId }) {
-  const { t, movies, movieMap, addMovie, updateMovie, deleteMovie, closeDialog, notify, tmdb, tmdbLang, saveUpload, removeUpload, uploads, rankingStatus, rank } = useApp();
+  const { t, movies, movieMap, addMovie, updateMovie, deleteMovie, closeDialog, notify, tmdb, tmdbLang, saveUpload, removeUpload, uploads, view } = useApp();
   const existing = movieId ? movieMap.get(movieId) : null;
 
   const [title, setTitle] = useState(existing?.title ?? "");
@@ -17,6 +17,12 @@ export function MovieDialog({ movieId }) {
   const [posterPath, setPosterPath] = useState(existing?.posterPath ?? null);
   const [tmdbId, setTmdbId] = useState(existing?.tmdbId ?? null);
   const [genreIds, setGenreIds] = useState(existing?.genreIds ?? []);
+  const [tmdbType, setTmdbType] = useState(existing?.tmdbType ?? null);
+  const [posterSource, setPosterSource] = useState(existing?.posterSource ?? null);
+  const [matchStatus, setMatchStatus] = useState(existing?.matchStatus ?? null);
+  const [rating, setRating] = useState(existing?.rating ? String(existing.rating) : "");
+  const [query, setQuery] = useState(existing?.title ?? "");
+  const [searchType, setSearchType] = useState("all");
   const [upload, setUpload] = useState(null); // { blob, url } new upload
   const [dropUpload, setDropUpload] = useState(false);
   const [showUrl, setShowUrl] = useState(Boolean(existing?.posterUrl));
@@ -64,17 +70,22 @@ export function MovieDialog({ movieId }) {
     setDropUpload(true);
     setPosterUrlInput("");
     setPosterPath(null);
+    setPosterSource(null);
   };
 
-  const runSearch = async () => {
-    if (!title.trim()) {
+  const runSearch = async (e) => {
+    e?.preventDefault?.();
+    const q = (query || title).trim();
+    if (!q) {
       setErrors({ title: t("movie.titleRequired") });
       return;
     }
     setSearch({ state: "loading", results: [], error: null });
     try {
-      const results = await tmdb.searchMovies(title.trim(), { year: parsedYear || undefined, language: tmdbLang });
-      setSearch({ state: "done", results: results.slice(0, 8), error: null });
+      let results = await tmdb.search(q, { year: parsedYear || undefined, type: searchType, language: tmdbLang });
+      // Nothing for that year? Show all years so the user can still pick.
+      if (results.length === 0 && parsedYear) results = await tmdb.search(q, { type: searchType, language: tmdbLang });
+      setSearch({ state: "done", results: results.slice(0, 12), error: null });
     } catch (e) {
       setSearch({ state: "error", results: [], error: t(`tmdb.error.${e.code || "server"}`) });
     }
@@ -83,7 +94,10 @@ export function MovieDialog({ movieId }) {
   const pickResult = (r) => {
     setPosterPath(r.posterPath);
     setTmdbId(r.tmdbId);
+    setTmdbType(r.type);
     setGenreIds(r.genreIds);
+    setPosterSource("manual"); // chosen by the user: automatic lookups will not replace it
+    setMatchStatus(null);
     if (!parsedYear && r.year) setYear(String(r.year));
     setSearch({ state: "idle", results: [], error: null });
   };
@@ -99,13 +113,19 @@ export function MovieDialog({ movieId }) {
       setDupConfirmed(true); // show warning; second click saves
       return;
     }
+    const newRating = rating ? Number(rating) : null;
     const data = {
       title: title.trim(),
       year: parsedYear,
       posterUrl: posterUrlInput.trim() || null,
       posterPath,
-      tmdbId,
+      tmdbId: posterPath || tmdbId ? tmdbId : null,
+      tmdbType,
       genreIds,
+      posterSource: posterUrlInput.trim() ? "manual" : posterSource,
+      matchStatus,
+      rating: newRating,
+      ratingSource: newRating === null ? null : newRating === existing?.rating ? existing.ratingSource : "manual",
     };
     try {
       if (existing) {
@@ -127,7 +147,7 @@ export function MovieDialog({ movieId }) {
     }
   };
 
-  const inRanking = existing && rankingStatus !== "none" && rank.rankedIds.has(existing.id);
+  const inRanking = Boolean(existing && view?.memberIds.has(existing.id));
 
   if (confirmDelete) {
     return (
@@ -233,6 +253,18 @@ export function MovieDialog({ movieId }) {
             />
             {errors.year ? <span className="field__error">{errors.year}</span> : null}
           </label>
+          <label className="field field--narrow">
+            <span className="field__label">{t("movie.rating")}</span>
+            <select className="select" value={rating} onChange={(e) => setRating(e.target.value)} name="rating" data-testid="rating-select">
+              <option value="">{t("rating.none")}</option>
+              {[5, 4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1, 0.5].map((r) => (
+                <option key={r} value={String(r)}>
+                  {starLabel(r)} ({r})
+                </option>
+              ))}
+            </select>
+            {existing?.ratingSource === "letterboxd" && String(existing.rating) === rating ? <span className="field__hint">{t("rating.fromLetterboxd")}</span> : null}
+          </label>
           {showUrl ? (
             <label className="field">
               <span className="field__label">{t("movie.posterUrl")}</span>
@@ -258,21 +290,54 @@ export function MovieDialog({ movieId }) {
           <div className="tmdb-search">
             {tmdb ? (
               <>
-                <Button size="sm" icon={search.state === "loading" ? LoaderCircle : Search} onClick={runSearch} disabled={search.state === "loading"}>
-                  {t("movie.findOnTmdb")}
-                </Button>
+                {matchStatus === "unsure" ? (
+                  <div className="notice notice--warning" role="status">
+                    <TriangleAlert size={16} aria-hidden="true" />
+                    <span>{t("movie.unsure")}</span>
+                  </div>
+                ) : null}
+                {tmdbId ? (
+                  <p className="muted small" data-testid="tmdb-current">
+                    {t(tmdbType === "tv" ? "movie.linkedTv" : "movie.linkedMovie")} · TMDB #{tmdbId}
+                    {posterSource === "manual" ? ` · ${t("movie.chosenByYou")}` : ""}
+                  </p>
+                ) : null}
+                <div className="tmdb-search__form" role="search">
+                  <input
+                    className="input"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && runSearch(e)}
+                    aria-label={t("movie.searchTmdb")}
+                    placeholder={t("movie.searchTmdb")}
+                    data-testid="tmdb-query"
+                  />
+                  <Button size="sm" icon={search.state === "loading" ? LoaderCircle : Search} onClick={runSearch} disabled={search.state === "loading"} data-testid="tmdb-search">
+                    {t("movie.findOnTmdb")}
+                  </Button>
+                </div>
+                <Segmented
+                  label={t("movie.searchType")}
+                  value={searchType}
+                  onChange={setSearchType}
+                  options={[
+                    { value: "all", label: t("movie.typeAll") },
+                    { value: "movie", label: t("movie.typeMovie") },
+                    { value: "tv", label: t("movie.typeTv") },
+                  ]}
+                />
                 {search.error ? <p className="field__error">{search.error}</p> : null}
                 {search.state === "done" && search.results.length === 0 ? <p className="muted small">{t("movie.noResults")}</p> : null}
                 {search.results.length ? (
-                  <ul className="tmdb-results" aria-label={t("movie.results")}>
+                  <ul className="tmdb-results" aria-label={t("movie.results")} data-testid="tmdb-results">
                     {search.results.map((r) => (
-                      <li key={r.tmdbId}>
-                        <button type="button" className="tmdb-result" onClick={() => pickResult(r)}>
+                      <li key={`${r.type}-${r.tmdbId}`}>
+                        <button type="button" className={`tmdb-result ${r.tmdbId === tmdbId && r.type === tmdbType ? "is-current" : ""}`} onClick={() => pickResult(r)}>
                           {r.posterPath ? <img src={posterUrl(r.posterPath, "w92")} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <span className="tmdb-result__noimg" />}
                           <span>
                             <strong>{r.title}</strong>
                             <small>
-                              {r.year ?? "—"}
+                              {r.year ?? "—"} · {t(r.type === "tv" ? "movie.typeTvShort" : "movie.typeMovieShort")}
                               {r.originalTitle && r.originalTitle !== r.title ? ` · ${r.originalTitle}` : ""}
                             </small>
                           </span>

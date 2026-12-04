@@ -15,76 +15,100 @@ your own ranking. No account, no server — everything stays in your browser.
 
 _Screenshots use made-up movie titles; posters are the app's generated fallbacks._
 
+![Choosing a ranking mode](docs/screenshots/ranking-modes-dark.png)
+
 ## Features
 
 - **Dashboard** — collection size, ranked movies, ranking progress, top 5,
   recently added, quick add, start/continue ranking.
 - **My Library** — poster grid or list view, search, sorting (added date,
-  title, year, your rank), filters (decade, genre, ranked/unranked, possible
-  duplicates, missing poster), add/edit/delete with confirmation, duplicate
-  warnings (title + year, so remakes are not merged).
-- **Ranking** — pick the movie you prefer; undo, keyboard shortcuts
-  (← / → / Backspace), protection against accidental double clicks, progress
-  with an honest "about X–Y left" estimate, resume after reload, restart with
-  confirmation.
-- **Results** — top 3, top 10 and the full list; CSV export.
+  title, year, star rating, your rank), filters (decade, genre, rating,
+  ranked/unranked, possible duplicates, missing poster, poster needs review),
+  add/edit/delete with confirmation, duplicate warnings (title + year, so
+  remakes are not merged), star ratings on cards and in the list.
+- **Three ranking modes** (see below): Quick Ranking, Top 10 and Full Ranking.
+  Every mode keeps its own progress; switching modes never loses anything.
+- **Ranking screen** — pick the movie you prefer; **Skip** when you can't
+  decide, undo, keyboard shortcuts (← / → / S / Backspace), protection against
+  accidental double clicks, honest "about X–Y left" estimate, resume after
+  reload.
+- **Results** — top 3, top 10 and the full list (grouped by stars in Quick
+  Ranking); **manual adjustments** by drag & drop, ↑/↓ buttons or keyboard;
+  CSV export.
 - **Statistics** — movies by decade, top genres (only when real genre data
   exists), favourite 10. Nothing is invented.
 - **Settings** — theme (system / dark / light), language (English /
   Lithuanian), optional TMDB key, CSV import, CSV exports, JSON backup and
   restore, delete everything.
-- **Letterboxd import** — robust CSV parsing (quotes, commas and line breaks
-  inside fields, CRLF/LF/CR, UTF-8 BOM), duplicate detection against the
-  library and inside the file, a preview with new / duplicate / failed counts,
-  and "add" vs. "replace" modes (replace needs explicit confirmation).
+- **Letterboxd import** — `watched.csv`, `diary.csv`, `watchlist.csv` and
+  **`ratings.csv`** (½–5 stars). Robust CSV parsing (quotes, commas and line
+  breaks inside fields, CRLF/LF/CR, UTF-8 BOM), matching by Letterboxd link or
+  title + year so nothing is duplicated, a preview with new / duplicate /
+  failed / rating-update counts, and "add" vs. "replace" modes. Ratings you
+  changed by hand are only overwritten if you tick a box.
+- **Posters from TMDB** (optional) — automatic lookup that only assigns
+  reliable matches, a manual picker for movies *and* TV series, and posters you
+  chose yourself are never replaced.
 - **Fully bilingual** — English (default) and Lithuanian, including plural
   forms. Movie titles are never translated.
 - **Responsive** — sidebar on desktop, icon rail on tablets, top bar + bottom
   navigation on phones.
 
-## How the ranking works
+## Ranking modes
 
-The ranking is a resumable, interactive **merge sort**
-([`src/lib/ranking/engine.js`](src/lib/ranking/engine.js)).
+| Mode | How it works | Questions (worst case) for 74 / 200 / 500 movies |
+| --- | --- | --- |
+| **Quick Ranking** | Groups movies by their Letterboxd star rating (half-star steps). Only the groups you pick are sorted, with merge sort *inside* each group; groups are ordered by rating. Approximate by design. | Sum of merge sort inside the chosen groups — e.g. 74 movies rated ≥ 4★ in three groups of 3/14/27: ≤ 148. 200 movies, all groups (typical spread over 9 groups): ≈ 800; only ≥ 4★ (75 movies): ≈ 300. |
+| **Top 10** | Knockout tournament: the winner takes n−1 comparisons, each next place only replays the previous winner's path (≤ ⌈log₂n⌉). Candidates can be pre-selected by rating — the result then only covers those movies, which the app says clearly. | ≤ 136 / 271 / 580 (e.g. 15 candidates: ≤ 50) |
+| **Full Ranking** | Balanced merge sort of the whole collection, unchanged from before. | ≤ 391 / 1 345 / 3 989 |
 
-The whole ranking is derived from a tiny piece of data:
+Before starting, the picker shows the number of movies, the worst case, the
+expected range for *you* (answers you already gave are reused) and a rough
+time estimate (~5 s per choice).
+
+**Shared answers.** All modes use one answer log. A pair you compared in one
+mode is never asked again in another, so a Quick Ranking or Top 10 makes a
+later Full Ranking shorter. Undo only removes answers from the current mode;
+restarting a mode keeps answers that another mode still relies on.
+
+### How it works
+
+The engine ([`src/lib/ranking/engine.js`](src/lib/ranking/engine.js)) is a set
+of pure functions of *(movie ids, recorded answers)*. Each time something
+changes it replays the algorithm and answers every comparison from the log.
+Comparisons without an answer form a **frontier** — every question that can be
+asked right now (independent merges, other rating groups, other tournament
+branches). The modes and their saved state live in
+[`src/lib/ranking/store.js`](src/lib/ranking/store.js):
 
 ```js
-{ order: [...ids],          // order in which movies enter the sort (shuffled once)
-  inserts: [...ids],        // movies added after the ranking started
-  decisions: [{ w, l }] }   // every answer: winner, loser
+{ version: 2, active: "quick",
+  answers: [{ w, l, m: "quick" }],      // winner, loser, mode it was given in
+  skipped: [pairKey],                   // deferred questions, oldest first
+  sessions: { quick: { order, inserts, manual, ratings: [5, 4.5, 4] },
+              top10: { order, inserts, manual, minRating: 4 },
+              full:  { order, inserts, manual } } }
 ```
 
-Each time the state changes, the engine replays a balanced top-down merge sort
-and answers every comparison from `decisions`. The first comparison without an
-answer is the next question. Because of this:
+- **No invalid pairs**: questions come from the replayed algorithm, never from
+  a pre-built list, so there are no `null`s or missing/duplicated movies.
+- **Skip** moves a question to the back of the frontier. It never picks a
+  winner. When only skipped questions are left (e.g. the last merge), the one
+  skipped longest ago is shown again with a **"They're equal"** button, so the
+  ranking can always finish.
+- **Undo** removes the last answer of the current mode; **double clicks** are
+  ignored (answers must match the current question, plus a 320 ms guard).
+- **Collection changes**: deleting a movie keeps every answer (a finished
+  ranking stays finished); new movies are added with binary insertion
+  (~log₂n choices each) after you confirm.
+- **Manual order** is stored separately (`session.manual`) and laid over the
+  algorithm's result. The algorithm never moves your manual positions; a movie
+  that is new to the result is placed right after its algorithmic predecessor.
+  "Reset to algorithm order" removes the overlay.
 
-- comparison pairs are always generated from the current, real state — there
-  are no pre-planned pairs, no `null` placeholders and no missing or duplicated
-  movies;
-- the number of questions is bounded by merge sort's worst case
-  (`n·⌈log₂n⌉ − 2^⌈log₂n⌉ + 1`, e.g. at most 25 for 10 movies, 573 for 100)
-  instead of all `n(n−1)/2` pairs;
-- **undo** removes the last decision and replays;
-- **double clicks** are harmless: an answer is accepted only if it matches the
-  current pair, and the UI ignores a second click within 320 ms;
-- the state is plain JSON, so it is saved after every choice and resumes after
-  a reload.
-
-**When the collection changes:**
-
-- _Deleting a movie_ never loses answers. Recorded answers about it are still
-  used, so the replay follows the same path and a finished ranking stays
-  finished. If the sort reaches a comparison with a deleted movie that was never
-  answered, that movie is simply dropped (removing an item from a sorted run
-  keeps it sorted).
-- _Adding movies_ does not reset anything. The app shows how many movies are
-  not part of the ranking yet; with one click they are placed by binary
-  insertion, about `log₂n` extra choices each.
-
-The engine has its own unit tests (0, 1, 2, 3, 5, 10, 17, 50, 200 movies,
-random "true" orders, inconsistent answers, undo, JSON round trip, deletions
-and additions mid-ranking and after completion).
+The engine and modes are covered by unit tests with 0–500 movies, random
+"true" preferences, inconsistent answers, skipping, ties, undo, mode switching,
+restarts, manual order, deletions/additions and data migration.
 
 ## Getting started
 
@@ -102,14 +126,17 @@ No environment variables are needed.
 ## Tests
 
 ```bash
-npm test                      # unit tests (Vitest): ranking, CSV, storage, backup, TMDB client, i18n
+npm test                      # unit tests (Vitest): ranking modes, CSV/ratings, storage, backup, TMDB matching, i18n
 npx playwright install chromium   # once, downloads the browser for end-to-end tests
 npm run test:e2e              # end-to-end tests (Playwright) on desktop and phone viewports
 ```
 
 The end-to-end tests build the app, start `vite preview` on port 4317 and run
-each scenario at 1280×800 and on a Pixel 7 viewport. They use synthetic data
-only, stub every request to TMDB, and have traces, screenshots and videos
+each scenario at 1280×800 and on a Pixel 7 viewport (mode picker, Quick /
+Top 10 / Full rankings, skip and tie, drag & drop / keyboard / button
+reordering, ratings import, TMDB picker and re-check with a mocked API, data
+migration, backups, themes, languages, layout overflow). They use synthetic
+data only, stub every request to TMDB, and have traces, screenshots and videos
 turned off. To use an already installed Chrome instead of downloading
 Chromium: `PW_CHROMIUM_PATH=/path/to/chrome npm run test:e2e`.
 
@@ -137,6 +164,24 @@ How the key is handled:
   downloaded into the app or this repository.
 - Errors are handled explicitly: invalid key, rate limiting (one automatic
   retry), offline, and server errors.
+
+**Matching rules** ([`matchTitle`](src/lib/api/tmdb.js)). A poster is assigned
+automatically only when the match is reliable:
+
+1. a movie with the same (or same original) title and the same year — if
+   several share title and year, only a clearly dominant one (≥ 5× the votes);
+2. otherwise a **TV series** with the same title whose first season started
+   that year (Letterboxd lists can contain series);
+3. otherwise a movie with the same title released one year earlier or later,
+   only if it is the single candidate.
+
+Everything else is marked **"needs review"** instead of guessing. "Find
+posters & details" can look up missing posters or **re-check earlier automatic
+matches** with these rules (useful for matches made by the first version).
+Posters you uploaded, linked or picked in the TMDB search are never changed by
+automatic lookups. In the movie dialog you can search TMDB by any query, filter
+by movies / TV series, see title, year, type and poster, and pick the right
+one.
 
 ### TMDB attribution
 
@@ -166,9 +211,13 @@ TMDB's free API is for non-commercial use; see the
 - Unreadable saved data is kept under a separate `…:corrupt-<time>` key and the
   app starts with an empty library instead of crashing. Storage-full errors are
   shown to the user.
-- **Backup** (_Settings → Data_) creates a JSON file with the library, ranking
-  progress, theme/language and uploaded posters. The TMDB key is never
-  included. Restoring validates the file and asks for confirmation.
+- **Backup** (_Settings → Data_) creates a JSON file (format version 2) with
+  the library including star ratings and TMDB links, all ranking modes with
+  their answers, skipped questions and manual orders, theme/language and
+  uploaded posters. The TMDB key is never included. Version 1 backups are still
+  accepted. Restoring validates the file and asks for confirmation.
+- Ranking data from the first redesign (a single full ranking) is migrated
+  into the Full Ranking mode with all its answers.
 - CSV exports escape quotes, commas and line breaks and neutralise
   spreadsheet formulas (cells starting with `=`, `+`, `-`, `@`, tab or carriage
   return get a leading apostrophe).
@@ -178,7 +227,8 @@ TMDB's free API is for non-commercial use; see the
 ```
 src/
   lib/
-    ranking/engine.js     interactive merge sort (pure JS, no React)
+    ranking/engine.js     merge sort, top-k tournament, frontier/skip, manual overlay (pure JS)
+    ranking/store.js      quick / top10 / full modes, shared answers, migration
     csv/csv.js            RFC 4180 reader/writer, formula-injection guard
     csv/letterboxd.js     Letterboxd parsing, import planning, CSV exports
     storage/storage.js    localStorage schema, migration, corruption handling
@@ -213,8 +263,9 @@ e2e/                      Playwright tests
 - Data lives in one browser; there is no sync between devices (by design for
   now — use backup/restore to move data).
 - The official TMDB logo still has to be added (see above).
-- Letterboxd star ratings are not imported; they could be used as an optional
-  starting order for the ranking.
+- Quick Ranking assumes your star ratings are right between groups; a movie
+  can only move within its group (or by manual adjustment).
+- Top 10 could be extended to "Top N" with a configurable N.
 - Bulk selection (delete or re-rank several movies at once) is not available.
 - Very large libraries (several thousand movies) work, but the grid is not
   virtualised.

@@ -79,6 +79,16 @@ const isHttpUrl = (v) => {
 };
 export { isHttpUrl };
 
+/** Letterboxd-style rating: 0.5 … 5 in half steps, or null. Accepts "4.5" and "4,5". */
+export function parseRating(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const n = typeof value === "number" ? value : Number(String(value).trim().replace(",", "."));
+  if (!Number.isFinite(n) || n < 0.5 || n > 5 || Math.round(n * 2) !== n * 2) return null;
+  return n;
+}
+
+const oneOf = (v, list) => (list.includes(v) ? v : null);
+
 const str = (v, max = 500) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
 /** Cleans a movie object from storage/backup. Returns null if unusable. */
@@ -90,6 +100,8 @@ export function sanitizeMovie(raw) {
   const addedAt = typeof raw.addedAt === "string" && !Number.isNaN(Date.parse(raw.addedAt)) ? raw.addedAt : new Date(0).toISOString();
   const genreIds = Array.isArray(raw.genreIds) ? raw.genreIds.filter((g) => Number.isInteger(g)).slice(0, 20) : [];
   const posterPath = typeof raw.posterPath === "string" && /^\/[\w.-]+$/.test(raw.posterPath) ? raw.posterPath : null;
+  const rating = parseRating(raw.rating);
+  const tmdbId = Number.isInteger(raw.tmdbId) ? raw.tmdbId : null;
   return {
     id,
     title,
@@ -98,13 +110,22 @@ export function sanitizeMovie(raw) {
     posterUrl: isHttpUrl(raw.posterUrl) ? raw.posterUrl : null,
     posterPath,
     hasUpload: raw.hasUpload === true,
-    tmdbId: Number.isInteger(raw.tmdbId) ? raw.tmdbId : null,
+    tmdbId,
+    // "movie" | "tv" — Letterboxd collections can contain TV series too
+    tmdbType: tmdbId ? oneOf(raw.tmdbType, ["movie", "tv"]) || "movie" : null,
     genreIds,
     letterboxdUri: isHttpUrl(raw.letterboxdUri) ? raw.letterboxdUri : null,
+    rating,
+    ratingSource: rating === null ? null : oneOf(raw.ratingSource, ["letterboxd", "manual"]) || "manual",
+    // who chose the TMDB match: "manual" ones are never replaced without asking.
+    // Matches from the first redesign had no source and count as automatic.
+    posterSource: tmdbId || posterPath ? oneOf(raw.posterSource, ["manual", "auto"]) || "auto" : null,
+    // "unsure" = an automatic lookup found no reliable match; the user should pick one
+    matchStatus: oneOf(raw.matchStatus, ["unsure"]),
   };
 }
 
-export function createMovie({ title, year, posterUrl = null, posterPath = null, tmdbId = null, genreIds = [], letterboxdUri = null }) {
+export function createMovie({ title, year, posterUrl = null, posterPath = null, tmdbId = null, tmdbType = null, genreIds = [], letterboxdUri = null, rating = null, ratingSource = null, posterSource = null }) {
   return sanitizeMovie({
     id: newId(),
     title,
@@ -113,8 +134,18 @@ export function createMovie({ title, year, posterUrl = null, posterPath = null, 
     posterUrl,
     posterPath,
     tmdbId,
+    tmdbType,
     genreIds,
     letterboxdUri,
+    rating,
+    ratingSource,
+    posterSource,
     hasUpload: false,
   });
+}
+
+/** "★★★★½" style label for a rating (accessible text is added by the UI). */
+export function starLabel(rating) {
+  if (!rating) return "";
+  return "★".repeat(Math.floor(rating)) + (rating % 1 ? "½" : "");
 }

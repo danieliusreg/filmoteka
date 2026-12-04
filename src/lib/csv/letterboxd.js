@@ -1,9 +1,10 @@
 import { parseCSV, CsvError, toCSV } from "./csv.js";
-import { parseYear, isSameMovie, isHttpUrl } from "../movies.js";
+import { parseYear, parseRating, isSameMovie, isHttpUrl } from "../movies.js";
 
 const TITLE_HEADERS = ["name", "title", "film", "movie"];
 const YEAR_HEADERS = ["year", "release year"];
 const URI_HEADERS = ["letterboxd uri", "uri", "url"];
+const RATING_HEADERS = ["rating", "your rating", "stars"];
 
 const findHeader = (headers, names) => headers.findIndex((h) => names.includes(h));
 
@@ -29,6 +30,7 @@ export function parseLetterboxdCSV(text) {
   if (titleIdx === -1) return { ok: false, error: "missingNameColumn" };
   const yearIdx = findHeader(headers, YEAR_HEADERS);
   const uriIdx = findHeader(headers, URI_HEADERS);
+  const ratingIdx = findHeader(headers, RATING_HEADERS);
 
   const entries = [];
   const failed = [];
@@ -47,40 +49,84 @@ export function parseLetterboxdCSV(text) {
     const rawYear = yearIdx >= 0 ? (fields[yearIdx] ?? "").trim() : "";
     const year = parseYear(rawYear);
     const uri = uriIdx >= 0 ? (fields[uriIdx] ?? "").trim() : "";
-    entries.push({ title, year, letterboxdUri: isHttpUrl(uri) ? uri : null, line, invalidYear: rawYear !== "" && year === null });
+    const rawRating = ratingIdx >= 0 ? (fields[ratingIdx] ?? "").trim() : "";
+    const rating = parseRating(rawRating);
+    entries.push({
+      title,
+      year,
+      letterboxdUri: isHttpUrl(uri) ? uri : null,
+      rating,
+      line,
+      invalidYear: rawYear !== "" && year === null,
+      invalidRating: rawRating !== "" && rating === null,
+    });
   }
   if (entries.length === 0 && failed.length === 0) return { ok: false, error: "noRows" };
-  return { ok: true, entries, failed };
+  return { ok: true, entries, failed, hasRatings: ratingIdx >= 0 };
+}
+
+/** Same movie? Letterboxd link first (exact), then title + year. */
+function matches(movie, entry) {
+  if (movie.letterboxdUri && entry.letterboxdUri) return movie.letterboxdUri === entry.letterboxdUri || isSameMovie(movie, entry);
+  return isSameMovie(movie, entry);
 }
 
 /**
- * Splits parsed entries into new movies and duplicates (of the existing
- * collection or of an earlier row in the same file).
+ * Splits parsed entries into:
+ *   fresh          – new movies to add
+ *   duplicates     – already in the collection (or earlier in the file)
+ *   ratingUpdates  – existing movies whose Letterboxd rating is new or changed
+ *   ratingConflicts– existing movies whose rating the user changed by hand;
+ *                    only updated when `overwriteManual` is true
+ * Existing movies are never duplicated.
  */
-export function planImport(entries, existing, { replace = false } = {}) {
+export function planImport(entries, existing, { replace = false, overwriteManual = false } = {}) {
   const fresh = [];
   const duplicates = [];
+  const updates = new Map(); // movie id -> { movie, rating }
+  const conflicts = new Map();
   const base = replace ? [] : existing;
   for (const e of entries) {
-    const dup = base.find((m) => isSameMovie(m, e)) || fresh.find((m) => isSameMovie(m, e));
-    if (dup) duplicates.push({ ...e, duplicateOf: dup });
-    else fresh.push(e);
+    const inFile = fresh.find((m) => matches(m, e));
+    if (inFile) {
+      if (e.rating !== null) inFile.rating = e.rating; // later rows (e.g. diary re-watches) win
+      duplicates.push({ ...e, duplicateOf: inFile });
+      continue;
+    }
+    const dup = base.find((m) => matches(m, e));
+    if (!dup) {
+      fresh.push({ ...e });
+      continue;
+    }
+    duplicates.push({ ...e, duplicateOf: dup });
+    if (e.rating === null || e.rating === dup.rating) {
+      updates.delete(dup.id);
+      conflicts.delete(dup.id);
+      continue;
+    }
+    if (dup.ratingSource === "manual" && dup.rating !== null && !overwriteManual) {
+      conflicts.set(dup.id, { movie: dup, rating: e.rating });
+      updates.delete(dup.id);
+    } else {
+      updates.set(dup.id, { movie: dup, rating: e.rating, letterboxdUri: dup.letterboxdUri || e.letterboxdUri || null });
+      conflicts.delete(dup.id);
+    }
   }
-  return { fresh, duplicates };
+  return { fresh, duplicates, ratingUpdates: [...updates.values()], ratingConflicts: [...conflicts.values()] };
 }
 
 /** Ranking export: one row per ranked movie. */
 export function rankingToCSV(rankedMovies) {
   return toCSV(
-    ["Position", "Title", "Year", "Letterboxd URI"],
-    rankedMovies.map((m, i) => [i + 1, m.title, m.year ?? "", m.letterboxdUri ?? ""]),
+    ["Position", "Title", "Year", "Rating", "Letterboxd URI"],
+    rankedMovies.map((m, i) => [i + 1, m.title, m.year ?? "", m.rating ?? "", m.letterboxdUri ?? ""]),
   );
 }
 
 /** Collection export, readable again by the importer (Name / Year columns). */
 export function collectionToCSV(movies, rankOf = () => null) {
   return toCSV(
-    ["Name", "Year", "Letterboxd URI", "Added", "Rank"],
-    movies.map((m) => [m.title, m.year ?? "", m.letterboxdUri ?? "", m.addedAt?.slice(0, 10) ?? "", rankOf(m.id) ?? ""]),
+    ["Name", "Year", "Rating", "Letterboxd URI", "Added", "Rank"],
+    movies.map((m) => [m.title, m.year ?? "", m.rating ?? "", m.letterboxdUri ?? "", m.addedAt?.slice(0, 10) ?? "", rankOf(m.id) ?? ""]),
   );
 }

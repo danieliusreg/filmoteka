@@ -12,7 +12,7 @@
  * load. The old keys are left untouched so nothing is lost.
  */
 import { sanitizeMovie, parseYear, isHttpUrl } from "../movies.js";
-import { normalizeRankingState } from "../ranking/engine.js";
+import { normalizeStore } from "../ranking/store.js";
 
 export const KEYS = {
   data: "filmoteka:v3:data",
@@ -106,7 +106,7 @@ export function loadData(storage) {
       if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.movies)) throw new Error("shape");
       const movies = sanitizeMovies(parsed.movies);
       if (movies.length !== parsed.movies.length) warnings.push("someMoviesSkipped");
-      return { movies, ranking: normalizeRankingState(parsed.ranking), warnings, legacyUploads: [] };
+      return { movies, ranking: normalizeStore(parsed.ranking), warnings, legacyUploads: [] };
     } catch {
       // Keep the unreadable data so it can be recovered manually.
       safeSet(`${KEYS.data}:corrupt-${Date.now()}`, raw, store);

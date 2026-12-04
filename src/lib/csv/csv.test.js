@@ -141,11 +141,70 @@ describe("planImport", () => {
 
 describe("rankingToCSV", () => {
   it("writes positions", () => {
-    const out = rankingToCSV([{ title: "B", year: 2000 }, { title: "=A", year: null }]);
+    const out = rankingToCSV([{ title: "B", year: 2000, rating: 4.5 }, { title: "=A", year: null }]);
     expect(parseCSV(out).map((r) => r.fields)).toEqual([
-      ["Position", "Title", "Year", "Letterboxd URI"],
-      ["1", "B", "2000", ""],
-      ["2", "'=A", "", ""],
+      ["Position", "Title", "Year", "Rating", "Letterboxd URI"],
+      ["1", "B", "2000", "4.5", ""],
+      ["2", "'=A", "", "", ""],
     ]);
+  });
+});
+
+describe("ratings.csv", () => {
+  const RATINGS = [
+    "Date,Name,Year,Letterboxd URI,Rating",
+    "2024-01-01,Alpha,2001,https://boxd.it/a1,4.5",
+    "2024-01-02,Beta,2002,https://boxd.it/b2,3",
+    "2024-01-03,Gamma,2003,https://boxd.it/c3,0.5",
+    "2024-01-04,Delta,2004,https://boxd.it/d4,7",
+    "2024-01-05,Epsilon,2005,https://boxd.it/e5,",
+  ].join("\n");
+
+  it("reads half-star ratings and rejects invalid ones", () => {
+    const r = parseLetterboxdCSV(RATINGS);
+    expect(r.hasRatings).toBe(true);
+    expect(r.entries.map((e) => [e.title, e.rating, e.invalidRating])).toEqual([
+      ["Alpha", 4.5, false],
+      ["Beta", 3, false],
+      ["Gamma", 0.5, false],
+      ["Delta", null, true],
+      ["Epsilon", null, false],
+    ]);
+    expect(parseLetterboxdCSV("Name,Year\nX,2000").hasRatings).toBe(false);
+  });
+
+  it("matches existing movies by Letterboxd link or title + year and never duplicates", () => {
+    const existing = [
+      { id: "1", title: "Alpha (renamed)", year: 2001, letterboxdUri: "https://boxd.it/a1", rating: null, ratingSource: null },
+      { id: "2", title: "beta", year: 2002, letterboxdUri: null, rating: 2, ratingSource: "letterboxd" },
+      { id: "3", title: "Gamma", year: 2003, letterboxdUri: null, rating: 2, ratingSource: "manual" },
+    ];
+    const { entries } = parseLetterboxdCSV(RATINGS);
+    const plan = planImport(entries, existing);
+    expect(plan.fresh.map((e) => e.title)).toEqual(["Delta", "Epsilon"]);
+    expect(plan.duplicates).toHaveLength(3);
+    expect(plan.ratingUpdates.map((u) => [u.movie.id, u.rating])).toEqual([
+      ["1", 4.5],
+      ["2", 3],
+    ]);
+    // a rating the user changed by hand is not overwritten unless asked
+    expect(plan.ratingConflicts.map((u) => [u.movie.id, u.rating])).toEqual([["3", 0.5]]);
+    const forced = planImport(entries, existing, { overwriteManual: true });
+    expect(forced.ratingUpdates.map((u) => u.movie.id)).toEqual(["1", "2", "3"]);
+    expect(forced.ratingConflicts).toEqual([]);
+  });
+
+  it("does not report unchanged ratings and keeps the last rating for repeated rows", () => {
+    const existing = [{ id: "1", title: "Alpha", year: 2001, rating: 4.5, ratingSource: "letterboxd" }];
+    const plan = planImport(
+      [
+        { title: "Alpha", year: 2001, rating: 4.5 },
+        { title: "New", year: 2000, rating: 3 },
+        { title: "New", year: 2000, rating: 3.5 },
+      ],
+      existing,
+    );
+    expect(plan.ratingUpdates).toEqual([]);
+    expect(plan.fresh).toEqual([expect.objectContaining({ title: "New", rating: 3.5 })]);
   });
 });

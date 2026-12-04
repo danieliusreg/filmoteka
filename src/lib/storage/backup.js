@@ -4,11 +4,11 @@
  * NOT included.
  */
 import { sanitizeMovie } from "../movies.js";
-import { normalizeRankingState } from "../ranking/engine.js";
+import { normalizeStore } from "../ranking/store.js";
 import { sanitizeSettings } from "./storage.js";
 
 export const BACKUP_KIND = "filmoteka-backup";
-export const BACKUP_VERSION = 1;
+export const BACKUP_VERSION = 2; // 2: ranking modes, ratings. Version 1 backups are still accepted.
 export const MAX_POSTER_DATA_URL = 3 * 1024 * 1024; // per image, as text
 
 const DATA_URL_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
@@ -72,7 +72,7 @@ export function parseBackup(json) {
   return {
     ok: true,
     movies,
-    ranking: normalizeRankingState(data.ranking),
+    ranking: normalizeStore(data.ranking),
     settings: sanitizeSettings(data.settings || {}),
     posters,
     skippedMovies,

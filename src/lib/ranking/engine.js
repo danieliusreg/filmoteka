@@ -1,39 +1,29 @@
 /**
- * Interactive, resumable ranking engine.
+ * Interactive ranking algorithms driven by recorded answers.
  *
- * The whole ranking is derived from a small, serialisable state:
+ * Every algorithm here is a pure function of (ids, answers). It replays the
+ * algorithm, answering each comparison from the recorded answers. Comparisons
+ * without an answer are collected into a "frontier": the questions that can be
+ * asked right now. Independent parts of the algorithm keep running when one
+ * part is blocked, so the frontier usually contains several questions — this
+ * is what makes "skip" possible without guessing a winner.
  *
- *   { order: string[],      // movie ids in the order they enter the merge sort
- *     inserts: string[],    // ids added later; placed by binary insertion
- *     decisions: {w, l}[] } // every answer the user gave (winner, loser)
+ * Because everything is derived from plain data:
+ *   - progress can be saved and resumed after a reload,
+ *   - undo = remove the last answer and replay,
+ *   - a comparison is never asked twice, and answers are shared between modes.
  *
- * `computeRanking` replays a balanced top-down merge sort over `order`, answering each
- * comparison from `decisions`. The first comparison without an answer becomes
- * the question shown to the user. When the merge sort is finished, every id in
- * `inserts` is placed with a binary search over the sorted list.
- *
- * Because the state is just data:
- *   - it can be saved to localStorage and resumed after a reload,
- *   - "undo" is popping the last decision and replaying,
- *   - no comparison is ever asked twice (answers are looked up by pair).
- *
- * Collection changes:
- *   - A deleted movie stays in the state. Recorded answers about it are still
- *     used, so the replay takes exactly the same path and a finished ranking
- *     stays finished. When the sort reaches a comparison with a deleted movie
- *     that was never answered, the deleted movie is dropped from that run.
- *     Removing an item from a sorted run keeps it sorted, so the order of the
- *     remaining movies stays correct and none of the user's answers are lost.
- *   - New movies are appended to `inserts` (see `addToRanking`) and placed with
- *     about log2(n) extra comparisons each, instead of restarting.
+ * Deleted movies: recorded answers about a deleted movie are still used, so a
+ * replay follows exactly the same path as before (a finished ranking stays
+ * finished). If an unanswered comparison involves a deleted movie, the deleted
+ * movie is dropped instead. Removing an item from a sorted list keeps it
+ * sorted, so the result for the remaining movies stays correct.
  */
-
-export const RANKING_STATE_VERSION = 1;
 
 const SEP = "\u0000";
 export const pairKey = (a, b) => (a < b ? `${a}${SEP}${b}` : `${b}${SEP}${a}`);
 
-function uniqueStrings(list) {
+export function uniqueStrings(list) {
   const seen = new Set();
   const out = [];
   for (const raw of Array.isArray(list) ? list : []) {
@@ -47,220 +37,325 @@ function uniqueStrings(list) {
   return out;
 }
 
-export function createRankingState(ids, { shuffle = true, random = Math.random } = {}) {
-  const order = uniqueStrings(ids);
-  if (shuffle) {
-    for (let i = order.length - 1; i > 0; i--) {
-      const j = Math.floor(random() * (i + 1));
-      [order[i], order[j]] = [order[j], order[i]];
-    }
-  }
-  return {
-    version: RANKING_STATE_VERSION,
-    order,
-    inserts: [],
-    decisions: [],
-    startedAt: new Date().toISOString(),
-  };
+/** Map pairKey -> winner id. Later answers override earlier ones. */
+export function makeLookup(answers) {
+  const lookup = new Map();
+  for (const d of answers || []) if (d && d.w !== undefined && d.l !== undefined && d.w !== d.l) lookup.set(pairKey(String(d.w), String(d.l)), String(d.w));
+  return lookup;
 }
 
-/** Returns a cleaned copy of a possibly corrupted / older ranking state, or null. */
-export function normalizeRankingState(state) {
-  if (!state || typeof state !== "object") return null;
-  const order = uniqueStrings(state.order);
-  const orderSet = new Set(order);
-  const inserts = uniqueStrings(state.inserts).filter((id) => !orderSet.has(id));
-  const decisions = [];
-  for (const d of Array.isArray(state.decisions) ? state.decisions : []) {
-    if (!d || d.w === undefined || d.l === undefined) continue;
-    const w = String(d.w);
-    const l = String(d.l);
-    if (w === l) continue;
-    decisions.push({ w, l });
-  }
-  return {
-    version: RANKING_STATE_VERSION,
-    order,
-    inserts,
-    decisions,
-    startedAt: typeof state.startedAt === "string" ? state.startedAt : null,
+/** true → a above b, false → b above a, null → unknown. Records used keys. */
+function makeKnown(lookup, used) {
+  return (a, b) => {
+    const k = pairKey(a, b);
+    const w = lookup.get(k);
+    if (w === undefined) return null;
+    used?.add(k);
+    return w === a;
   };
 }
 
 const log2ceil = (n) => (n <= 1 ? 0 : Math.ceil(Math.log2(n)));
 const log2floor = (n) => (n <= 1 ? 0 : Math.floor(Math.log2(n)));
 
+/** Worst-case comparisons of a balanced top-down merge sort of n items. */
+export function mergeSortMax(n) {
+  if (n < 2) return 0;
+  const k = log2ceil(n);
+  return n * k - 2 ** k + 1;
+}
+
 /**
- * @param {object} state ranking state
- * @param {(id: string) => boolean} isAlive whether the movie still exists
- * @returns {{
- *   done: boolean,
- *   pair: [string, string] | null,  // next question (both alive, never equal)
- *   result: string[] | null,        // final order of alive movies when done
- *   answered: number,               // decisions recorded
- *   remainingMin: number,           // lower bound of questions left
- *   remainingMax: number,           // upper bound of questions left
- *   rankedIds: Set<string>,         // alive ids that are part of this ranking
- * }}
+ * Sorts `base` with a balanced top-down merge sort, then places every id in
+ * `inserts` with binary insertion.
+ * @returns {{ done, list, frontier: [a,b][], min, max }}
+ *   list is the final order (alive ids only) when done.
  */
-export function computeRanking(state, isAlive = () => true) {
-  const s = normalizeRankingState(state) || { order: [], inserts: [], decisions: [] };
-
-  const lookup = new Map();
-  for (const d of s.decisions) lookup.set(pairKey(d.w, d.l), d.w);
-
-  let pending = null;
-  let remainingMin = 0;
-  let remainingMax = 0;
-
-  // Answer for a pair: true -> a ranks above b, false -> b above a,
-  // null -> unknown. A recorded answer is always used, even if one of the
-  // movies was deleted since, so the replay follows exactly the same path as
-  // before and nothing is asked again.
-  const known = (a, b) => {
-    const winner = lookup.get(pairKey(a, b));
-    return winner === undefined ? null : winner === a;
-  };
-
-  // Alive counts are used for the "questions left" estimate, because
-  // comparisons with deleted movies are answered automatically.
+export function sortWithAnswers(base, inserts, { lookup, isAlive = () => true, used } = {}) {
+  const known = makeKnown(lookup || new Map(), used);
+  const frontier = [];
+  let min = 0;
+  let max = 0;
   const aliveCount = (arr, from = 0) => {
     let c = 0;
     for (let i = from; i < arr.length; i++) if (isAlive(arr[i])) c++;
     return c;
   };
-  const estimateMerge = (ra, rb) => {
+  const estimate = (ra, rb) => {
     if (ra === 0 || rb === 0) return;
-    remainingMin += Math.min(ra, rb);
-    remainingMax += ra + rb - 1;
+    min += Math.min(ra, rb);
+    max += ra + rb - 1;
   };
 
-  // ── Top-down (balanced) merge sort ─────────────────────────────────────
-  // Left half is always resolved before the right half, so the sequence of
-  // questions is deterministic for a given state.
-  const merge = (A, B) => {
-    if (pending) {
-      // Merge not reached yet: only estimate it.
-      estimateMerge(aliveCount(A), aliveCount(B));
-      return A.concat(B);
+  // returns { list, blocked }
+  const sort = (arr) => {
+    if (arr.length <= 1) return { list: arr, blocked: false };
+    const mid = arr.length >> 1;
+    const L = sort(arr.slice(0, mid));
+    const R = sort(arr.slice(mid));
+    if (L.blocked || R.blocked) {
+      // Cannot merge yet: estimate the merge from the sizes.
+      estimate(aliveCount(L.list), aliveCount(R.list));
+      return { list: L.list.concat(R.list), blocked: true };
     }
+    const A = L.list;
+    const B = R.list;
     const out = [];
     let p = 0;
     let q = 0;
     while (p < A.length && q < B.length) {
       const r = known(A[p], B[q]);
-      if (r !== null) {
-        out.push(r ? A[p++] : B[q++]);
-      } else if (!isAlive(A[p])) {
-        p++; // deleted movie without a recorded answer: drop it
-      } else if (!isAlive(B[q])) {
-        q++;
-      } else {
-        pending = [A[p], B[q]];
-        break;
+      if (r !== null) out.push(r ? A[p++] : B[q++]);
+      else if (!isAlive(A[p])) p++;
+      else if (!isAlive(B[q])) q++;
+      else {
+        frontier.push([A[p], B[q]]);
+        estimate(aliveCount(A, p), aliveCount(B, q));
+        return { list: A.concat(B), blocked: true };
       }
-    }
-    if (pending) {
-      estimateMerge(aliveCount(A, p), aliveCount(B, q));
-      return A.concat(B);
     }
     while (p < A.length) out.push(A[p++]);
     while (q < B.length) out.push(B[q++]);
-    return out;
+    return { list: out, blocked: false };
   };
-  const sort = (arr) => {
-    if (arr.length <= 1) return arr;
-    const mid = arr.length >> 1;
-    const left = sort(arr.slice(0, mid));
-    const right = sort(arr.slice(mid));
-    return merge(left, right);
-  };
-  const sorted = sort(s.order);
 
-  // ── Binary insertion of movies added later ─────────────────────────────
-  const list = [...sorted];
-  let aliveInList = aliveCount(list);
-  for (const id of s.inserts) {
-    if (!isAlive(id)) continue;
-    if (pending) {
-      remainingMin += log2floor(aliveInList + 1);
-      remainingMax += log2ceil(aliveInList + 1);
-      aliveInList++;
-      continue;
+  const baseIds = uniqueStrings(base);
+  const baseSet = new Set(baseIds);
+  const insertIds = uniqueStrings(inserts).filter((id) => !baseSet.has(id));
+  const sorted = sort(baseIds);
+
+  if (sorted.blocked) {
+    let n = aliveCount(sorted.list);
+    for (const id of insertIds) {
+      if (!isAlive(id)) continue;
+      min += Math.max(1, log2floor(n + 1));
+      max += Math.max(1, log2ceil(n + 1));
+      n++;
     }
+    return { done: false, list: null, frontier, min, max };
+  }
+
+  // Binary insertion. A blocked insert is deferred so the other inserts can
+  // still progress (this keeps "skip" useful).
+  const list = [...sorted.list];
+  const deferred = [];
+  for (const id of insertIds) {
+    if (!isAlive(id)) continue;
     let lo = 0;
     let hi = list.length;
+    let blockedPair = null;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
       const r = known(id, list[mid]);
       if (r === null) {
         if (!isAlive(list[mid])) {
-          list.splice(mid, 1); // deleted, no answer: drop it and keep searching
+          list.splice(mid, 1);
           hi--;
           continue;
         }
-        pending = [id, list[mid]];
+        blockedPair = [id, list[mid]];
         break;
       }
       if (r) hi = mid;
       else lo = mid + 1;
     }
-    if (pending) {
-      const span = aliveCount(list.slice(lo, hi)) + 1;
-      remainingMin += Math.max(1, log2floor(span));
-      remainingMax += Math.max(1, log2ceil(span));
+    if (blockedPair) {
+      frontier.push(blockedPair);
+      deferred.push(aliveCount(list.slice(lo, hi)) + 1);
     } else {
       list.splice(lo, 0, id);
     }
-    aliveInList++;
   }
-
-  const rankedIds = new Set();
-  for (const id of s.order) if (isAlive(id)) rankedIds.add(id);
-  for (const id of s.inserts) if (isAlive(id)) rankedIds.add(id);
-
-  if (pending) {
-    return {
-      done: false,
-      pair: pending,
-      result: null,
-      answered: s.decisions.length,
-      remainingMin,
-      remainingMax,
-      rankedIds,
-    };
+  if (frontier.length) {
+    for (const span of deferred) {
+      min += Math.max(1, log2floor(span));
+      max += Math.max(1, log2ceil(span));
+    }
+    return { done: false, list: null, frontier, min, max };
   }
+  return { done: true, list: list.filter(isAlive), frontier, min: 0, max: 0 };
+}
+
+/** Worst-case comparisons to find the top k of n with a knockout tournament. */
+export function topKMax(n, k) {
+  if (n < 2) return 0;
+  const kk = Math.min(k, n);
+  return n - 1 + (kk - 1) * log2ceil(n);
+}
+
+/**
+ * Finds the best `k` items, in order, with a knockout tournament: the first
+ * winner needs n−1 comparisons, every next place only re-plays the path of
+ * the previous winner (≤ ⌈log2 n⌉ new comparisons).
+ * @returns {{ done, top: string[], frontier, min, max }}
+ */
+export function topKWithAnswers(ids, k, { lookup, isAlive = () => true, used } = {}) {
+  const known = makeKnown(lookup || new Map(), used);
+  const leaves = uniqueStrings(ids);
+  const build = (arr) => (arr.length === 1 ? arr[0] : { l: build(arr.slice(0, arr.length >> 1)), r: build(arr.slice(arr.length >> 1)) });
+  const root = leaves.length ? build(leaves) : null;
+  const aliveTotal = leaves.filter(isAlive).length;
+  const target = Math.min(k, aliveTotal);
+  const excluded = new Set();
+  const top = [];
+
+  // returns { id, blocked, n } where n = number of unresolved matches below
+  const winner = (node, frontier) => {
+    if (node === null) return { id: null, blocked: false, n: 0 };
+    if (typeof node === "string") return { id: excluded.has(node) || !isAlive(node) ? null : node, blocked: false, n: 0 };
+    const a = winner(node.l, frontier);
+    const b = winner(node.r, frontier);
+    if (a.blocked || b.blocked) return { id: null, blocked: true, n: a.n + b.n + 1 };
+    if (a.id === null) return { id: b.id, blocked: false, n: 0 };
+    if (b.id === null) return { id: a.id, blocked: false, n: 0 };
+    const r = known(a.id, b.id);
+    if (r === null) {
+      frontier.push([a.id, b.id]);
+      return { id: null, blocked: true, n: 1 };
+    }
+    return { id: r ? a.id : b.id, blocked: false, n: 0 };
+  };
+
+  while (top.length < target) {
+    const frontier = [];
+    const w = winner(root, frontier);
+    if (w.blocked) {
+      const rounds = target - top.length - 1;
+      return { done: false, top, frontier, min: w.n + rounds, max: w.n + rounds * log2ceil(aliveTotal) };
+    }
+    if (w.id === null) break;
+    top.push(w.id);
+    excluded.add(w.id);
+  }
+  return { done: true, top, frontier: [], min: 0, max: 0 };
+}
+
+/**
+ * Chooses the question to show from the frontier: the first one that was not
+ * skipped, otherwise the one skipped longest ago (so the user is never stuck).
+ */
+export function pickPair(frontier, skipped = []) {
+  if (!frontier || !frontier.length) return { pair: null, onlySkipped: false };
+  const order = new Map(skipped.map((k, i) => [k, i]));
+  const fresh = frontier.find(([a, b]) => !order.has(pairKey(a, b)));
+  if (fresh) return { pair: fresh, onlySkipped: false };
+  let best = frontier[0];
+  for (const p of frontier) if (order.get(pairKey(...p)) < order.get(pairKey(...best))) best = p;
+  return { pair: best, onlySkipped: true };
+}
+
+/**
+ * Applies a user's manual order on top of an algorithm result. Manual
+ * positions are never changed by the algorithm: ids that disappeared are
+ * removed, and ids that are new to the result are placed right after their
+ * nearest predecessor in the algorithm's order.
+ */
+export function applyManual(result, manual) {
+  if (!result) return null;
+  if (!Array.isArray(manual) || manual.length === 0) return result;
+  const inResult = new Set(result);
+  const list = uniqueStrings(manual).filter((id) => inResult.has(id));
+  const placed = new Set(list);
+  result.forEach((id, i) => {
+    if (placed.has(id)) return;
+    let at = 0;
+    for (let j = i - 1; j >= 0; j--) {
+      const idx = list.indexOf(result[j]);
+      if (idx !== -1) {
+        at = idx + 1;
+        break;
+      }
+    }
+    list.splice(at, 0, id);
+    placed.add(id);
+  });
+  return list;
+}
+
+export function shuffleInPlace(arr, random = Math.random) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+export function normalizeAnswers(list) {
+  const out = [];
+  for (const d of Array.isArray(list) ? list : []) {
+    if (!d || d.w === undefined || d.l === undefined || d.w === null || d.l === null) continue;
+    const w = String(d.w);
+    const l = String(d.l);
+    if (w === l) continue;
+    const entry = { w, l };
+    if (typeof d.m === "string") entry.m = d.m;
+    if (d.tie === true) entry.tie = true;
+    out.push(entry);
+  }
+  return out;
+}
+
+// ── Single-session API (plain full ranking) ─────────────────────────────
+
+export const RANKING_STATE_VERSION = 1;
+
+export function createRankingState(ids, { shuffle = true, random = Math.random } = {}) {
+  const order = uniqueStrings(ids);
+  if (shuffle) shuffleInPlace(order, random);
+  return { version: RANKING_STATE_VERSION, order, inserts: [], decisions: [], skipped: [], startedAt: new Date().toISOString() };
+}
+
+/** Returns a cleaned copy of a possibly corrupted single-session state, or null. */
+export function normalizeRankingState(state) {
+  if (!state || typeof state !== "object") return null;
+  const order = uniqueStrings(state.order);
+  const orderSet = new Set(order);
   return {
-    done: true,
-    pair: null,
-    result: list.filter(isAlive),
+    version: RANKING_STATE_VERSION,
+    order,
+    inserts: uniqueStrings(state.inserts).filter((id) => !orderSet.has(id)),
+    decisions: normalizeAnswers(state.decisions).map(({ w, l, tie }) => (tie ? { w, l, tie } : { w, l })),
+    skipped: uniqueStrings(state.skipped),
+    startedAt: typeof state.startedAt === "string" ? state.startedAt : null,
+  };
+}
+
+export function computeRanking(state, isAlive = () => true) {
+  const s = normalizeRankingState(state) || { order: [], inserts: [], decisions: [], skipped: [] };
+  const r = sortWithAnswers(s.order, s.inserts, { lookup: makeLookup(s.decisions), isAlive });
+  const rankedIds = new Set([...s.order, ...s.inserts].filter(isAlive));
+  const { pair, onlySkipped } = pickPair(r.frontier, s.skipped);
+  return {
+    done: r.done,
+    pair,
+    onlySkipped,
+    frontier: r.frontier,
+    result: r.done ? r.list : null,
     answered: s.decisions.length,
-    remainingMin: 0,
-    remainingMax: 0,
+    remainingMin: r.min,
+    remainingMax: r.max,
     rankedIds,
   };
 }
 
-/**
- * Records an answer. Returns the same state object (unchanged) when the answer
- * does not match the current question — this makes double clicks and stale
- * clicks harmless.
- */
+/** Records an answer; ignored (same object returned) unless it matches the current question. */
 export function recordChoice(state, winnerId, loserId, isAlive = () => true) {
   const current = computeRanking(state, isAlive);
   if (current.done || !current.pair) return state;
   const w = String(winnerId);
   const l = String(loserId);
   const [a, b] = current.pair;
-  const matches = (w === a && l === b) || (w === b && l === a);
-  if (!matches) return state;
+  if (!((w === a && l === b) || (w === b && l === a))) return state;
   return { ...state, decisions: [...state.decisions, { w, l }] };
 }
 
-/**
- * Removes the last answer that still matters. Answers involving deleted movies
- * no longer influence anything, so they are dropped together with it.
- */
+export function skipChoice(state, isAlive = () => true) {
+  const current = computeRanking(state, isAlive);
+  if (!current.pair) return state;
+  const k = pairKey(...current.pair);
+  return { ...state, skipped: [...(state.skipped || []).filter((x) => x !== k), k] };
+}
+
 export function undoChoice(state, isAlive = () => true) {
   if (!state || !state.decisions || state.decisions.length === 0) return state;
   const decisions = [...state.decisions];
@@ -271,7 +366,6 @@ export function undoChoice(state, isAlive = () => true) {
   return { ...state, decisions };
 }
 
-/** Adds new movies to an existing ranking (placed by binary insertion). */
 export function addToRanking(state, ids) {
   const known = new Set([...(state.order || []), ...(state.inserts || [])]);
   const extra = uniqueStrings(ids).filter((id) => !known.has(id));
@@ -279,9 +373,9 @@ export function addToRanking(state, ids) {
   return { ...state, inserts: [...(state.inserts || []), ...extra] };
 }
 
-/** Upper bound of comparisons for a fresh ranking of n movies. */
+/** Bounds of comparisons for a fresh full ranking of n movies. */
 export function estimateTotal(n) {
   if (n < 2) return { min: 0, max: 0 };
-  const est = computeRanking(createRankingState(Array.from({ length: n }, (_, i) => `x${i}`), { shuffle: false }));
-  return { min: est.remainingMin, max: est.remainingMax };
+  const r = sortWithAnswers(Array.from({ length: n }, (_, i) => `x${i}`), []);
+  return { min: r.min, max: r.max };
 }
